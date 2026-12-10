@@ -212,11 +212,15 @@ class FaceWorkspace:
         self.update_face_readout()
         self.update_face_timeline()
 
-    def face_timeline_segments(self):
-        """Face row runs for the selected person, or None to hide the row; no file access.
+    def face_timeline_data(self):
+        """(segments, channels) of the selected person, or None to hide the Face row; no file access.
 
         Uses the overlay's prepared archive (so Track Face must be on), the person
-        and timing the readout uses, and is memoised on those inputs.
+        and timing the readout uses, and is memoised on those inputs. ``channels``
+        is (names, values, samples, held) for ``TimelineSlider.set_face_channels``:
+        the archive's (capture frames, channels) values of that person, not
+        copied, and per timeline frame the held capture sample (-1 without face
+        data) and whether it is held, the same samples the labels come from.
         """
         archive = self.motion_view.face_archive
         if (archive is None or self.model_choice.currentData() == 'vidihand2'
@@ -248,15 +252,27 @@ class FaceWorkspace:
         if memo is not None and len(memo[0]) == len(inputs) and all(map(same, memo[0], inputs)):
             return memo[1]
         from . import face_timeline
-        track, held = archive.expressions[slot], archive.held[slot]
+        held = archive.held[slot]
         if inputs[0] == 'scene':
-            labels, is_held = face_timeline.scene_labels(track, held, count, self.source_offset, fps,
-                                                         scene.spans.get(ident, []), archive.info, preferred)
+            samples, is_held = face_timeline.scene_samples(held, count, self.source_offset, fps,
+                                                           scene.spans.get(ident, []), archive.info, preferred)
         else:
-            labels, is_held = face_timeline.single_video_labels(track, held, count, state, archive.info)
-        result = face_timeline.segments(labels, is_held)
+            samples, is_held = face_timeline.single_video_samples(held, count, state, archive.info)
+        labels = face_timeline.sample_labels(archive.expressions[slot].labels, samples)
+        result = (face_timeline.segments(labels, is_held),
+                  (tuple(archive.channels), archive.values[slot], samples, is_held))
         self._face_timeline_memo = (inputs, result)
         return result
+
+    def face_timeline_segments(self):
+        """Face row runs for the selected person, or None to hide the row; see face_timeline_data."""
+        data = self.face_timeline_data()
+        return None if data is None else data[0]
+
+    def face_timeline_channels(self):
+        """Channel graph data for the Face row's band, or None; see face_timeline_data."""
+        data = self.face_timeline_data()
+        return None if data is None else data[1]
 
     def update_face_timeline(self, *_):
         slider = getattr(self, 'slider', None)
@@ -267,6 +283,13 @@ class FaceWorkspace:
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             segments = None
         slider.set_expressions(segments)
+        if not hasattr(slider, 'set_face_channels'):
+            return
+        try:
+            channels = self.face_timeline_channels() if segments is not None else None
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            channels = None
+        slider.set_face_channels(*(channels or (None,)))
 
     def face_readout_text(self):
         """Readout for the presented frame from the prepared overlay archive; no file access."""

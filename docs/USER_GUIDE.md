@@ -322,6 +322,21 @@ wide enough. Click the row to move to that frame, or hover over it for the label
 and its frame range. The contact rows sit one row lower while the Face row is
 shown.
 
+Click the arrow beside **Face** to show the face channels under the row: one
+line graph per channel, from 0 at the bottom of its row to 1 at the top, with a
+faint line at 0.5. They are the 52 ARKit blendshape weights in alphabetical
+order, so channels of one face region (brow, cheek, eye, jaw, mouth, nose,
+tongue) sit together, separated by thin lines. Six channels are shown at a
+time; turn the mouse wheel over them or drag their scroll bar to see the
+others, and hold Shift to pan or Ctrl to zoom the timeline there. The values
+are the smoothed, neutral-calibrated weights that the readout and the labels
+use. The line is dashed on held frames and breaks where there is no face data.
+Hover over a graph for the channel, frame and value, or over a channel name for
+what it shows, and click a graph to move to that frame. When more frames are in
+view than the graph is wide in pixels, each pixel column shows the range of its
+frames as one vertical stroke. The contact rows move down while the channels
+are shown. The arrow is not saved: the channels start hidden.
+
 In the export dialog, **Emotion labels** appears beside **Smooth Face** when
 **Export Face** uses **RGB MoCap Face (.txt)**. It is off by default, **Defaults**
 turns it off and it is not remembered. When it is on, the TXT file gets a

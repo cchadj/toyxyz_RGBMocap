@@ -517,6 +517,22 @@ hatch, and held runs are thin bars, not lighter colours: do not add a fifth hue
 or mark states with alpha. Tests: `tests/test_face_timeline.py` and
 `tests/test_face_timeline_gui.py`.
 
+The arrow beside the Face row (`face_channels_toggle`, in memory only) expands a
+band of `FACE_CHANNEL_ROWS` (6) line graphs, one per `archive.channels` entry,
+scrolled by `face_channel_scroll` in whole rows. `face_ui.face_timeline_data()`
+builds the runs and the channel data in one memoised step from the same
+per-frame samples (`face_timeline.frame_samples()`: the held capture sample, -1
+without face data), so labels and graphs always show the same capture frame.
+`TimelineSlider.set_face_channels(names, values, samples, held)` keeps the
+archive's `(capture frames, channels)` values by reference and bumps
+`face_channel_revision` only when the data change. While the band is expanded,
+`_fixed_contact_y()` adds its height; collapsed or without data, layout and
+pixels are as before. Painting reads only the band's rows and the frames in
+view, and with more frames than pixels draws one min/max stroke per pixel
+column (`face_timeline.column_extents()`), so the cost follows the width. Held
+frames are dashed without fill and missing frames break the line. Tests:
+`tests/test_face_channel_samples.py` and `tests/test_face_channels_gui.py`.
+
 **Emotion labels** (`FaceExportControls(emotion=True)`, source export only)
 adds `face_emotion` to the options only when checked with TXT; it is in the
 dialog's resettable controls but not in `remembered_controls`. The key travels
