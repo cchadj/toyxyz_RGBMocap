@@ -24,6 +24,9 @@ MARGIN = .05
 STRONG = .15
 TOP = 3
 EXCLUDED_PREFIXES = ('eyeLook', 'tongueOut')
+# Shown wherever the labels are displayed (viewport readout, Face timeline row).
+ESTIMATE_NOTE = ('A rule-of-thumb estimate of the visible expression from the tracked channels, '
+                 'not a measurement of what the person feels.')
 
 
 def emotion_scores(values, channels):

@@ -499,6 +499,24 @@ file access. It follows the person used by **Set Neutral**, needs **Face
 Overlay** and the overlay archive, and stays hidden for ViDiHand2. The label
 elides in a narrow header and shows the full text in its tooltip.
 
+The timeline's **Face** row shows the same labels for every timeline frame.
+`face_timeline.py` (numpy only) repeats the readout's per-frame resolution
+vectorised (`scene_take_frames` for `PeopleScene.take_at`, `capture_indices`
+for `FaceArchive.resolve`, then the held sample) and returns runs
+`(first, end, label, held)`. `face_ui.face_timeline_segments()` memoises them on
+the archive, person, frame count and timing; `update_face_timeline()` runs from
+`update_neutral_face_controls`, `people_scene_ready` and the slider's
+`rangeChanged`, never per presented frame, and needs Track Face but not Face
+Overlay. `TimelineSlider.set_expressions()` paints the runs into the slider's
+cached pixmap (`expression_revision` is in the cache key) at a cost bounded by
+the visible width. While the row is shown, `_fixed_contact_y()` moves every
+contact row down by one `TRACK_HEIGHT`; hidden, layout and pixels are unchanged.
+`EXPRESSION_STYLES` holds four hues checked pairwise for colour-vision
+separation on the track surface. Disgusted shares angry's red and differs by its
+hatch, and held runs are thin bars, not lighter colours: do not add a fifth hue
+or mark states with alpha. Tests: `tests/test_face_timeline.py` and
+`tests/test_face_timeline_gui.py`.
+
 **Emotion labels** (`FaceExportControls(emotion=True)`, source export only)
 adds `face_emotion` to the options only when checked with TXT; it is in the
 dialog's resettable controls but not in `remembered_controls`. The key travels

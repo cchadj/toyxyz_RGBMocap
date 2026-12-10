@@ -311,6 +311,17 @@ shortens the text from the right, so the label stays readable longest; hover
 over it to read all of it. The readout is hidden
 without current face data, while **Track Face** is off and for ViDiHand2.
 
+The timeline shows the same labels for the whole clip in a **Face** row under
+**Motion**. The row appears whenever **Track Face** is on and the selected
+person has face data; it does not depend on **Face Overlay**. Full-height bars
+are frames where the face was detected, thin bars are frames that hold an
+earlier detection, and frames without face data stay empty. Yellow is happy,
+aqua surprised, blue sad and red angry; disgusted uses the same red with
+diagonal stripes, and neutral is gray. The label is written on bars that are
+wide enough. Click the row to move to that frame, or hover over it for the label
+and its frame range. The contact rows sit one row lower while the Face row is
+shown.
+
 In the export dialog, **Emotion labels** appears beside **Smooth Face** when
 **Export Face** uses **RGB MoCap Face (.txt)**. It is off by default, **Defaults**
 turns it off and it is not remembered. When it is on, the TXT file gets a

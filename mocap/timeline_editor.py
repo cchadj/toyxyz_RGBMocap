@@ -1,10 +1,15 @@
 """Frame ruler with bounded cached tracks and direct seeking."""
 import math
+from bisect import bisect_right
 from PySide6.QtCore import QEvent, Qt, QRectF, QPointF, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSlider, QSizePolicy, QStyle, QToolTip
 from .theme import current_appearance, theme_color, ui_px
 from .footlock_editor import BODY_SUMMARY_LABEL, CONTACT_LABELS, OPTIONS_SUMMARY_LABEL, FootLockEditor
+from .face_emotion import ESTIMATE_NOTE
+from .face_timeline import EXPRESSION_STYLES, HATCH_TINT_ALPHA, NEUTRAL_ALPHA, SOLID_INK
+FACE_ROW_LABEL = 'Face'
+FACE_ROW_TIP = 'Rule-of-thumb expression label of the selected person on each frame. ' + ESTIMATE_NOTE
 
 
 class TimelineSlider(FootLockEditor,QSlider):
@@ -34,6 +39,10 @@ class TimelineSlider(FootLockEditor,QSlider):
         self.clip_in, self.clip_out = 0, 1
         self.trim_enabled = True
         self._trim_drag = None
+        # Face row: None hides it; otherwise (first, end, label, held) runs, see set_expressions.
+        self.expressions = None
+        self.expression_revision = 0
+        self._expression_starts, self._expression_ends = [], []
         self.setMouseTracking(True)
         self.rangeChanged.connect(self.frame_all)
         self.rangeChanged.connect(self.reset_trim)
@@ -138,9 +147,133 @@ class TimelineSlider(FootLockEditor,QSlider):
             self._clamp_view()
         self.update()
 
+    def set_expressions(self, segments):
+        """Show the Face row with these runs, or hide it with None.
+
+        ``segments`` is an iterable of (first, end_exclusive, label, held) on this
+        timeline's frames, sorted and not overlapping; ``label`` is one of
+        face_emotion.LABELS and ``held`` marks frames that repeat an earlier
+        detection. Frames outside every run are drawn empty. An empty iterable
+        shows the row without runs. Repaints only when the data change.
+        """
+        value = None if segments is None else tuple(
+            (int(first), int(end), str(label), bool(held)) for first, end, label, held in segments)
+        if value == self.expressions:
+            return
+        toggled = (value is None) != (self.expressions is None)
+        self.expressions = value
+        self._expression_starts = [first for first, *_ in value or ()]
+        self._expression_ends = [end for _, end, *_ in value or ()]
+        self.expression_revision += 1
+        if toggled:
+            self._foot_drag = self._foot_draft = None
+            self._layout_contacts()
+        self.update()
+
+    def _fixed_contact_y(self):
+        # A shown Face row sits under Motion and moves every contact row down by one row.
+        shown = getattr(self, 'expressions', None) is not None
+        return super()._fixed_contact_y() + (self.TRACK_HEIGHT if shown else 0)
+
+    def face_row_y(self):
+        return self.TRACK_TOP + 2 * self.TRACK_HEIGHT
+
+    def _in_face_row(self, point):
+        top = self.face_row_y()
+        return (self.expressions is not None and top <= point.y() < top + self.TRACK_HEIGHT
+                and 0 <= point.x() <= self.width() - self.RIGHT)
+
+    def _frame_at_x(self, x):
+        width = max(1, self.width() - self.LEFT - self.RIGHT)
+        return max(self.minimum(), min(self.maximum(), round(self.view_start + (x - self.LEFT) / width * self.span())))
+
+    def expression_at(self, frame):
+        index = bisect_right(self._expression_starts, frame) - 1
+        if index >= 0 and frame < self._expression_ends[index]:
+            return self.expressions[index]
+        return None
+
+    def expression_tooltip(self, point):
+        if not self._in_face_row(point):
+            return ''
+        if point.x() < self.LEFT:
+            return FACE_ROW_TIP
+        segment = self.expression_at(self._frame_at_x(point.x()))
+        if segment is None:
+            return 'No face data on this frame'
+        first, end, label, held = segment
+        return f'{label} · frames {first + 1}–{end}' + (' · held' if held else '') + '\n' + ESTIMATE_NOTE
+
+    def _expression_brush(self, label):
+        _, dark, light, hatched = next(style for style in EXPRESSION_STYLES if style[0] == label)
+        color = QColor(theme_color(dark, light))
+        if label == 'neutral':
+            color.setAlpha(NEUTRAL_ALPHA)
+        return QBrush(color, Qt.BDiagPattern if hatched else Qt.SolidPattern), label != 'neutral' and not hatched
+
+    def paint_expression_row(self, p):
+        """Runs as opaque bars; held runs as thin bars. Bounded by the visible width."""
+        y, height = self.face_row_y(), self.TRACK_HEIGHT
+        self.expression_draw_count = 0  # Filled rectangles, bounded by the visible width.
+        p.setPen(QColor(theme_color('#aaaaaa')))
+        p.drawText(QRectF(ui_px(8), y, self.LEFT - ui_px(12), height), Qt.AlignVCenter, FACE_ROW_LABEL)
+        if not self.expressions:
+            return
+        width = max(1, self.width() - self.LEFT - self.RIGHT)
+        full = height - 5
+        thin = max(1., round(full / 3))
+        bars = {False: (y + 2, full), True: (y + 2 + (full - thin) / 2, thin)}
+        brushes = {}
+
+        def brush(label):
+            if label not in brushes:
+                brushes[label] = self._expression_brush(label)
+            return brushes[label]
+
+        def fill_run(rect, fill):
+            if fill.style() != Qt.SolidPattern:
+                tint = QColor(fill.color())
+                tint.setAlpha(HATCH_TINT_ALPHA)
+                p.fillRect(rect, tint)
+            p.fillRect(rect, fill)
+        p.save()
+        p.setClipRect(QRectF(self.LEFT, y, width, height))
+        per_pixel = self.span() / width
+        lo = bisect_right(self._expression_ends, self.view_start)
+        hi = bisect_right(self._expression_starts, self.view_start + self.span() + 1)
+        if hi - lo > width:
+            # More runs than pixels: one column per pixel, from the first run that reaches into it.
+            for column in range(width):
+                low = self.view_start + column * per_pixel
+                index = bisect_right(self._expression_ends, low + .5)
+                if index < len(self.expressions) and self._expression_starts[index] - .5 < low + per_pixel:
+                    _, _, label, held = self.expressions[index]
+                    top, bar = bars[held]
+                    fill_run(QRectF(self.LEFT + column, top, 1, bar), brush(label)[0])
+                    self.expression_draw_count += 1
+        else:
+            metrics = self.fontMetrics()
+            for first, end, label, held in self.expressions[lo:hi]:
+                left = max(self.LEFT, self.frame_x(first - .5))
+                right = min(self.width() - self.RIGHT, self.frame_x(end - .5))
+                top, bar = bars[held]
+                rect = QRectF(left, top, max(1., right - left), bar)
+                fill, solid = brush(label)
+                fill_run(rect, fill)
+                self.expression_draw_count += 1
+                if not held and rect.width() >= metrics.horizontalAdvance(label) + ui_px(10):
+                    p.setPen(QColor(SOLID_INK if solid else theme_color('#aaaaaa')))
+                    p.drawText(rect, Qt.AlignCenter, label)
+        p.restore()
+
     def mousePressEvent(self, event):
         if self._foot_press(event):return
         pos=event.position()
+        if event.button()==Qt.LeftButton and self._in_face_row(pos) and pos.x()>=self.LEFT:
+            self.setFocus(Qt.MouseFocusReason)
+            self.setValue(self._position(event))
+            event.accept()
+            return
         if (self.object_contact_bounds is None and getattr(self,"contacts_supported",True) and event.button()==Qt.LeftButton and self.contact_summary_y()<=pos.y()<self.contact_detail_y()
                 and self.LEFT<=pos.x()<=self.width()-self.RIGHT):
             self.setFocus(Qt.MouseFocusReason)
@@ -192,7 +325,7 @@ class TimelineSlider(FootLockEditor,QSlider):
                 _,mode=self._contact_hit(foot,event)
                 self.setCursor(Qt.SizeHorCursor if mode in ('left','right') else Qt.OpenHandCursor if mode=='move' else Qt.CrossCursor)
             else:self.setCursor(Qt.OpenHandCursor if self.playhead_rect().contains(event.position())
-                else Qt.PointingHandCursor if self._in_ruler(event)
+                else Qt.PointingHandCursor if self._in_ruler(event) or (self._in_face_row(event.position()) and event.position().x()>=self.LEFT)
                 else Qt.SizeHorCursor if self._trim_handle(event) else Qt.ArrowCursor)
             event.accept()
 
@@ -216,7 +349,7 @@ class TimelineSlider(FootLockEditor,QSlider):
 
     def event(self, event):
         if event.type()==QEvent.ToolTip:  # the Options group's words on its name and on each row's name
-            text=self.contact_tooltip(QPointF(event.pos()))
+            text=self.expression_tooltip(QPointF(event.pos())) or self.contact_tooltip(QPointF(event.pos()))
             if text:QToolTip.showText(event.globalPos(),text,self)
             else:QToolTip.hideText();event.ignore()
             return True
@@ -248,7 +381,7 @@ class TimelineSlider(FootLockEditor,QSlider):
                self.person_color,self.person_name,self.video_track_label,self.contacts_toggle.isChecked(),self.contact_scroll.value(),self.object_contact_bounds,
                self.options_toggle.isChecked(),self.contacts_supported,self.correction_tracks_visible,
                (self._foot_drag['foot'],self._foot_drag['index']) if self._foot_drag else None,self._selected_contact,
-               self._contact_menu_row)
+               self._contact_menu_row,self.expression_revision)
         if key != self._cache_key:
             ratio = self.devicePixelRatioF()
             cache = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
@@ -272,6 +405,8 @@ class TimelineSlider(FootLockEditor,QSlider):
                 left, right = self.clip_edges() if row == 0 else (self.LEFT, self.width() - self.RIGHT)
                 left, right = max(self.LEFT, left), min(self.width() - self.RIGHT, right)
                 p.fillRect(QRectF(left, y + 2, max(0, right - left), row_height - 5), tint)
+            if self.expressions is not None:
+                self.paint_expression_row(p)
             self.paint_contact_tracks(p)
             # Draw the time grid above the translucent tracks. The visible tick
             # count remains bounded by viewport width, independent of duration.

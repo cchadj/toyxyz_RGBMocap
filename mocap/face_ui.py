@@ -4,13 +4,13 @@ import json
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QLabel, QSizePolicy
 from .face_data import FILE, face_options, manifest, root_for, saved_options
+from .face_emotion import ESTIMATE_NOTE
 
 FACE_OPTION_BOXES = (('sensitive_detection', 'face_sensitive'), ('jaw_from_lips', 'face_jaw'),
                      ('steady_blinks', 'face_steady_blinks'))
 QWIDGETSIZE_MAX = 16777215
 READOUT_TIP = ('Expression readout for the selected person: a rough label and the strongest tracked channels '
-               'on this frame. A rule-of-thumb estimate of the visible expression from the tracked channels, '
-               'not a measurement of what the person feels.')
+               'on this frame. ' + ESTIMATE_NOTE)
 
 
 class FaceReadout(QLabel):
@@ -210,6 +210,63 @@ class FaceWorkspace:
         self.neutral_face_note.setText(name + (' · Neutral frame ' + str(frame + 1)
                                                if frame is not None else ' · Neutral: Default'))
         self.update_face_readout()
+        self.update_face_timeline()
+
+    def face_timeline_segments(self):
+        """Face row runs for the selected person, or None to hide the row; no file access.
+
+        Uses the overlay's prepared archive (so Track Face must be on), the person
+        and timing the readout uses, and is memoised on those inputs.
+        """
+        archive = self.motion_view.face_archive
+        if (archive is None or self.model_choice.currentData() == 'vidihand2'
+                or getattr(archive, 'expressions', None) is None):
+            return None
+        try:
+            ident = self.neutral_face_person()['id']
+        except (ValueError, AttributeError, KeyError, TypeError):
+            return None
+        if ident not in archive.index:
+            return None
+        slot, count = archive.index[ident], self.slider.maximum() + 1
+        if self.people_state:
+            scene = self.scene_data
+            if scene is None:
+                return None
+            preferred = scene.by_project.get(self.project)
+            if preferred is not None and preferred.ident != ident:
+                preferred = None
+            fps = self.info['fps'] if self.info else 30
+            inputs = ('scene', archive, slot, count, scene, preferred, self.source_offset, fps)
+        else:
+            state = getattr(self, '_face_readout_state', None)
+            if state is None or getattr(self, '_face_readout_project', None) != self.project:
+                return None
+            inputs = ('video', archive, slot, count, state)
+        memo = getattr(self, '_face_timeline_memo', None)
+        same = lambda a, b: a is b or (isinstance(a, (int, float, str)) and type(a) is type(b) and a == b)
+        if memo is not None and len(memo[0]) == len(inputs) and all(map(same, memo[0], inputs)):
+            return memo[1]
+        from . import face_timeline
+        track, held = archive.expressions[slot], archive.held[slot]
+        if inputs[0] == 'scene':
+            labels, is_held = face_timeline.scene_labels(track, held, count, self.source_offset, fps,
+                                                         scene.spans.get(ident, []), archive.info, preferred)
+        else:
+            labels, is_held = face_timeline.single_video_labels(track, held, count, state, archive.info)
+        result = face_timeline.segments(labels, is_held)
+        self._face_timeline_memo = (inputs, result)
+        return result
+
+    def update_face_timeline(self, *_):
+        slider = getattr(self, 'slider', None)
+        if slider is None or not hasattr(slider, 'set_expressions'):
+            return
+        try:
+            segments = self.face_timeline_segments()
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            segments = None
+        slider.set_expressions(segments)
 
     def face_readout_text(self):
         """Readout for the presented frame from the prepared overlay archive; no file access."""

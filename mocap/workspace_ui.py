@@ -333,6 +333,8 @@ def build_workspace(w):
     workspace_split.addWidget(editors)
 
     w.slider = TimelineSlider(Qt.Horizontal)
+    # The Face row is laid out on timeline frames, so a new frame range renews it (memoised).
+    w.slider.rangeChanged.connect(w.update_face_timeline)
     w.motion_view.foot_lock_activity = w.slider.active_contacts
     w.motion_view.hand_lock_activity = w.slider.active_hand_contacts
     w.slider.contacts_preview_changed.connect(w.motion_view.update)

@@ -175,8 +175,16 @@ class WindowTest(Temporary):
         self.assertTrue(window.face_readout.isHidden())
         self.assertEqual(window.face_readout.minimumWidth(), 0)
         # Showing the readout takes free header space only: no toggle moves, with or without the fps label.
-        window.resize(1900, 1000)
-        window.show()
+        # Font metrics differ between platforms and test orders, so widen until the header has free space.
+        bar = window.face_overlay.parentWidget()
+        for width in (1900, 2700, 3500, 4300):
+            window.resize(width, 1000)
+            window.show()
+            APP.processEvents()
+            if bar.width() - header.minimumSize().width() >= 300:
+                break
+        else:
+            self.fail('The 3D Viewport header has no free space at any tested window width.')
         label, unlimited = window.viewport_fps_label, window.viewport_fps_label.maximumWidth()
         for fps in ('', 'Motion 30 fps'):
             label.setText(fps)
