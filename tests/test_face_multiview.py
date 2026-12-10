@@ -1073,7 +1073,7 @@ class CaptureTests(Workspace):
         from mocap.face_data import saved_options
         group = build_scene(self.tmp)
         face_cameras.save(group, True)
-        options = dict(sensitive_detection=True, jaw_from_lips=True, steady_blinks=False)
+        options = dict(sensitive_detection=True, jaw_from_lips=True, steady_blinks=False, expression_model=False)
         lips = mock.Mock(wraps=face_capture.lips_open)
         with mock.patch.object(face_capture, 'lips_open', lips):
             self.run_capture(group, options=options)

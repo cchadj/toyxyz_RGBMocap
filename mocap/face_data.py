@@ -45,8 +45,14 @@ def manifest(project):
 
 # Optional Track Face behaviour, all off by default. Only the capture options
 # enter the capture identity; Steady Blinks applies when curves are smoothed.
-FACE_OPTIONS = ('sensitive_detection', 'jaw_from_lips', 'steady_blinks')
-CAPTURE_OPTIONS = ('sensitive_detection', 'jaw_from_lips')
+# New options go at the end, so identities without them keep their form.
+FACE_OPTIONS = ('sensitive_detection', 'jaw_from_lips', 'steady_blinks', 'expression_model')
+CAPTURE_OPTIONS = ('sensitive_detection', 'jaw_from_lips', 'expression_model')
+# Optional archive members of the Expression Model, all present only when it was on:
+# per person and frame the class probabilities, valence and arousal and whether the
+# face was classified, then the model name and its class names in model order.
+EXPRESSION_MEMBERS = ('expression_probabilities', 'expression_valence_arousal', 'expression_classified',
+                      'expression_model', 'expression_classes')
 
 
 def face_options(value=None):
@@ -167,6 +173,15 @@ def fingerprint(root, media, info, tracks, *, options=None, views=RESOLVE):
     return json.dumps(data)
 
 
+def expression_arrays(probabilities, valence_arousal, classified):
+    """The Expression Model's archive members from its per-person, per-frame output."""
+    from .face_expression_model import CLASSES, NAME
+    return dict(expression_probabilities=np.asarray(probabilities, np.float32),
+                expression_valence_arousal=np.asarray(valence_arousal, np.float32),
+                expression_classified=np.asarray(classified, bool), expression_model=np.asarray(NAME),
+                expression_classes=np.asarray(CLASSES))
+
+
 def write(root, **arrays):
     target = root/FILE
     temp = target.with_name('.'+uuid4().hex+'.npz')
@@ -212,6 +227,15 @@ class FaceArchive:
                     self.fusion = str(z['fusion'])
                 if 'occlusion' in z.files:
                     self.occlusion = z['occlusion'].tolist()
+                # Optional Expression Model output; absent unless the option was on.
+                self.expression_probabilities = self.expression_valence_arousal = None
+                self.expression_classified = self.expression_model = self.expression_classes = None
+                present = [key in z.files for key in EXPRESSION_MEMBERS]
+                if any(present):
+                    if not all(present):
+                        raise ValueError('Invalid face tracking data.')
+                    (self.expression_probabilities, self.expression_valence_arousal, self.expression_classified,
+                     self.expression_model, self.expression_classes) = (z[key] for key in EXPRESSION_MEMBERS)
         except (BadZipFile, EOFError) as error:
             raise ValueError('Face tracking data is damaged. Run Track Face again.') from error
         n, frames = len(self.ids), int(self.info['frames'])
@@ -234,8 +258,28 @@ class FaceArchive:
                          or (self.occlusion is not None and (not isinstance(self.occlusion, list)
                                                              or len(self.occlusion) != len(self.views)))))):
             raise ValueError('Invalid face tracking data.')
+        if not self._expressions_valid(n, frames):
+            raise ValueError('Invalid face tracking data.')
+        if self.expression_model is not None:
+            self.expression_model, self.expression_classes = str(self.expression_model), self.expression_classes.tolist()
         self.index = {person: slot for slot, person in enumerate(self.ids)}
         self.held = np.array([last_success(v) for v in self.valid])
+
+    def _expressions_valid(self, n, frames):
+        """Expression Model members exactly when the capture option was on, in the known model's form."""
+        if self.expression_probabilities is None:
+            return not self.options['expression_model']
+        from .face_expression_model import CLASSES, NAME
+        model, classes, classified = self.expression_model, self.expression_classes, self.expression_classified
+        probabilities, affect = self.expression_probabilities, self.expression_valence_arousal
+        return (self.options['expression_model']
+                and model.ndim == 0 and model.dtype.kind == 'U' and str(model) == NAME
+                and classes.ndim == 1 and classes.dtype.kind == 'U' and tuple(classes.tolist()) == CLASSES
+                and probabilities.shape == (n, frames, len(CLASSES)) and probabilities.dtype.kind == 'f'
+                and affect.shape == (n, frames, 2) and affect.dtype.kind == 'f'
+                and classified.shape == (n, frames) and classified.dtype == bool
+                and not (classified & ~self.valid).any()
+                and bool(np.isfinite(probabilities).all()) and bool(np.isfinite(affect).all()))
 
     def resolve(self, project, frame, person=None, state=None):
         state = manifest(Path(project)) if state is None else state

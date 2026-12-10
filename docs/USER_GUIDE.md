@@ -265,13 +265,15 @@ setting and reuses any current face tracking data. **Save Project As** includes
 the facial data even when **Track Face** is off.
 
 Three options under **Track Face** help with dance and other footage where
-faces are small, turned or looking down. All are off by default, and a project
-that leaves them off keeps its saved face tracking.
+faces are small, turned or looking down, and **Expression Model** labels
+expressions with a trained classifier. All four are off by default, and a
+project that leaves them off keeps its saved face tracking.
 
 | Option | Effect |
 |---|---|
 | **Sensitive Detection** | Accepts faces that MediaPipe finds with low confidence. Each face must still belong to the person track. Tracks faces again. |
 | **Jaw from Lips** | Opens the jaw by the inner-lip gap when the tracked jaw stays near closed. Tracks faces again. |
+| **Expression Model** | Labels expressions with a trained classifier that reads each tracked face in the video, instead of the rule of thumb. The first use downloads a 16 MB model. See [Expression readout and emotion labels](#expression-readout-and-emotion-labels). Tracks faces again. |
 | **Steady Blinks** | Smoothed curves blink both eyes together, by the less closed eye above its resting level over the surrounding second. A lowered gaze no longer reads as half-closed eyes. Raw face exports keep the tracked values. |
 | **Use all cameras** | MAMMA with two or more cameras only. Tracks each face in every camera and combines the expressions frame by frame. On for a new capture; see [Use all cameras](#use-all-cameras-mamma). Tracks faces again. |
 
@@ -346,7 +348,8 @@ In the command line, add `--face-emotion` to `export --face txt`. Without the
 option the TXT file is unchanged. The Live Link Face CSV and character shape
 keys never include labels.
 
-The labels are a rule of thumb, not a trained model. Each label has a score
+Without **Expression Model**, the labels are a rule of thumb, not a trained
+model. Each label has a score
 from 0 to 1, a weighted sum of channels with left and right channels averaged:
 
 | Label | Score |
@@ -377,6 +380,48 @@ Limitations:
   They can differ from the readout near detection gaps or with **Smooth Face**
   off.
 
+With **Expression Model**, Track Face also runs a trained classifier on the
+video image of each tracked face, cropped to the box around its landmarks. The
+classifier is HSEmotion's `enet_b0_8_va_mtl`, an EfficientNet-B0 network
+trained on the AffectNet photo collection. The first capture with the option
+downloads the 16 MB model into the app cache and checks its size and checksum.
+If the download or the check fails, face tracking stops with a message; untick
+**Expression Model** to track faces without it. The classifier runs on the CPU
+and makes face tracking take longer.
+
+The readout, the **Face** row and **Emotion labels** then use the classifier's
+labels for that capture: angry, contemptuous, disgusted, fearful, happy,
+neutral, sad and surprised. The readout shows the label's probability as a
+percentage, for example `happy 71% · mouthSmileLeft 0.80`, followed by the
+strongest channels as before. On the **Face** row, fearful uses surprised's
+aqua and contemptuous uses happy's yellow, both with diagonal stripes. In the
+TXT file the comment line is
+`# emotion=hsemotion_enet_b0_8_va_mtl; labels=angry,contemptuous,disgusted,fearful,happy,neutral,sad,surprised`,
+and each row takes the label of its capture frame, the same label the readout
+shows there; `emotion_score` is the label's smoothed probability.
+
+The probabilities are smoothed over about ±0.15 seconds of classified frames.
+The label is the most likely one, but it changes only when another label is at
+least 0.05 more likely, so close labels do not flicker. A label can therefore
+show a low probability. A face whose box is under 24 pixels on a side is not
+classified: the readout shows `no label` and the **Face** row stays empty
+there, while its channels are still tracked. With **Use all cameras**, each
+camera's view of the face is classified and the probabilities are combined
+with the same camera weights as the channels. The capture also saves the
+classifier's valence and arousal estimates; they are stored for later use only
+and are not shown or exported.
+
+Limitations of **Expression Model**:
+
+- The labels are an estimate of the visible expression, not a measurement of
+  what the person feels. The authors report 61.93% accuracy for this model on
+  the eight AffectNet classes, a hard benchmark: about two labels in three are
+  right on those photos.
+- Accuracy on video frames and on small, blurred or turned faces has not been
+  measured here.
+- Combining the classifier's output from several cameras has been tested with
+  synthetic data only.
+
 #### Use all cameras (MAMMA)
 
 **Use all cameras** appears with the Track Face options for a MAMMA project with
@@ -393,8 +438,9 @@ line, use `face track --all-cameras` or `--no-all-cameras`.
 Changing the option makes the saved face tracking data out of date: the
 overlay, Unreal face streaming and face export stop using them until **Track
 Face** runs again. If **Track Face** is on and no other job is running, changing
-the option starts face tracking. **Sensitive Detection** and **Jaw from Lips**
-apply to every camera; **Steady Blinks** applies to the combined curves.
+the option starts face tracking. **Sensitive Detection**, **Jaw from Lips** and
+**Expression Model** apply to every camera; **Steady Blinks** applies to the
+combined curves.
 
 On each frame, every camera's view of a face is scored from four parts:
 
@@ -467,7 +513,7 @@ outputs from the same capture. The setting affects the exported expressions.
 | `state`, `last_detected_source_frame` | `tracked`, `held`, `missing` or `reference`, plus the source frame that supplied the expression. |
 | ARKit channel names | Expression weights from 0 to 1. `tongueOut` is unsupported and uses zero where an expression is present. Missing values are blank. |
 | `cameras`, `camera_weights` | Only for **Use all cameras** captures, after the channels: the cameras that supplied the row's expression and their weights, separated by `;`, for example `A001;C001` and `0.6200;0.3800`. Blank on `missing` and `reference` rows; `held` rows show the cameras of the held frame. A comment line `# cameras=[...]` lists every camera. |
-| `emotion`, `emotion_score` | Only with **Emotion labels**, after every other column: the rule-of-thumb expression label and its score. Blank on `missing` and `reference` rows; `held` rows use the held expression. See [Expression readout and emotion labels](#expression-readout-and-emotion-labels). |
+| `emotion`, `emotion_score` | Only with **Emotion labels**, after every other column: the expression label and its score, from the rule of thumb or, for an **Expression Model** capture, the classifier. Blank on `missing` and `reference` rows; `held` rows use the held expression. See [Expression readout and emotion labels](#expression-readout-and-emotion-labels). |
 
 Captures from one camera write the same TXT as before. The Live Link Face CSV
 is the same for one or several cameras.
@@ -1358,7 +1404,7 @@ and the next app launch. The confirmation window lists GVHMR's **HTD Refine**,
 **FootMR** and **HandFlow**, FlowHMR's sampling, Fast SAM and HaMeR options, ExMR's
 camera and smoothing, both models' **Refine Camera Rotation**, PromptHMR's camera
 and interaction, GEM-X's **Smoothing**, **VGGT-Ω OPT** for FlowHMR and MAMMA, correction mode and locks,
-**Track Face** with its three options and **Resource Mode**.
+**Track Face** with its four options and **Resource Mode**.
 The saved **Automatic** or **Low Memory** mode applies to new MAMMA inputs too.
 Project data such as trim, floor height, pelvis offset, people counts and MAMMA
 calibration belong to the project. Its saved model settings and result selections

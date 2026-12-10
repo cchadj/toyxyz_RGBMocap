@@ -98,6 +98,20 @@ def emotion_columns(rows, channels, fps):
     return [['', ''] if label < 0 else [LABELS[label], f'{score:.4f}'] for label, score in zip(labels, scores)]
 
 
+def model_emotion_columns(archive, slot, samples):
+    """Expression Model label and score per exported row: those of the row's capture sample.
+
+    These are the per-capture-frame labels the readout and the Face row show,
+    so held rows repeat the held frame's label. Blank without a sample or label.
+    """
+    from .face_emotion import MODEL_LABELS, archive_model_labels
+    if slot is None:
+        return [['', ''] for _ in samples]
+    labels, scores = archive_model_labels(archive, slot)
+    return [['', ''] if sample < 0 or labels[sample] < 0 else [MODEL_LABELS[labels[sample]], f'{scores[sample]:.4f}']
+            for sample in samples]
+
+
 def write_txt(stream, archive, project, state, offset, leading, name, filtered, emotion=False):
     fps=float(state['fps'])
     cameras=multi_camera(archive)
@@ -111,10 +125,15 @@ def write_txt(stream, archive, project, state, offset, leading, name, filtered, 
         stream.write('# cameras='+json.dumps(archive.views,ensure_ascii=False)
                      +'; camera_weights=normalized_expression_weights; separator=semicolon\n')
     frames=list(expression_frames(archive, project, state, filtered))
+    slot=archive.index.get(state.get('person_id',1))
     if emotion:
-        from .face_emotion import LABELS, NAME
-        stream.write(f'# emotion={NAME}; labels={",".join(LABELS)}\n')
-        emotions=emotion_columns([weights for *_, weights in frames], archive.channels, fps)
+        from .face_emotion import LABELS, MODEL_LABELS, MODEL_NAME, NAME, has_model
+        if has_model(archive):
+            stream.write(f'# emotion={MODEL_NAME}; labels={",".join(MODEL_LABELS)}\n')
+            emotions=model_emotion_columns(archive, slot, [sample for _, sample, *_ in frames])
+        else:
+            stream.write(f'# emotion={NAME}; labels={",".join(LABELS)}\n')
+            emotions=emotion_columns([weights for *_, weights in frames], archive.channels, fps)
     writer=csv.writer(stream,delimiter='\t',lineterminator='\n')
     writer.writerow(['export_frame','export_seconds','source_frame','source_seconds',
                      'state','last_detected_source_frame',*archive.channels,
@@ -124,7 +143,6 @@ def write_txt(stream, archive, project, state, offset, leading, name, filtered, 
         index=offset-1
         writer.writerow([index,f'{index/fps:.9f}','','','reference','',*([0.]*52),*(['',''] if cameras else []),
                          *(['',''] if emotion else [])])
-    slot=archive.index.get(state.get('person_id',1))
     for row, (frame, sample, source, weights) in enumerate(frames):
         label='missing' if sample<0 else 'tracked' if sample==source else 'held'
         coeff=['']*52 if weights is None else [f'{v:.7f}' for v in weights]

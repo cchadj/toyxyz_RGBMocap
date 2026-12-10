@@ -1,4 +1,4 @@
-"""Timeline frames to capture samples and rule-of-thumb expression labels for the Face timeline row.
+"""Timeline frames to capture samples and expression labels for the Face timeline row.
 
 Pure numpy, no Qt or file access. The mapping repeats, vectorised, the steps
 the viewport readout takes for one frame: ``PeopleScene.take_at`` for People
@@ -9,11 +9,11 @@ import re
 
 import numpy as np
 
-from .face_emotion import LABELS
-
-# One row per label, in LABELS order: (label, dark-theme colour, light-theme colour, hatched).
-# Four hues were checked for colour-blind separation on the #242424 track surface; disgusted
-# shares angry's red and differs by its diagonal hatch. Neutral is a translucent gray.
+# One row per label: (label, dark-theme colour, light-theme colour, hatched). The rule-of-thumb
+# labels in face_emotion.LABELS order, then the Expression Model's other labels in its order.
+# Four hues were checked for colour-blind separation on the #242424 track surface and a fifth
+# fails, so a second label of a hue is the hatched one: disgusted shares angry's red,
+# contemptuous happy's yellow and fearful surprised's aqua. Neutral is a translucent gray.
 EXPRESSION_STYLES = (
     ('neutral', '#888888', '#888888', False),
     ('happy', '#d28e05', '#f2a600', False),
@@ -21,6 +21,8 @@ EXPRESSION_STYLES = (
     ('sad', '#338ced', '#257de0', False),
     ('angry', '#e5484d', '#ec4647', False),
     ('disgusted', '#e5484d', '#ec4647', True),
+    ('contemptuous', '#d28e05', '#f2a600', True),
+    ('fearful', '#00a888', '#00b894', True),
 )
 NEUTRAL_ALPHA = 70
 # The hatched fill sits on a light tint of its own colour, so it still reads as red when zoomed out.
@@ -145,14 +147,17 @@ def scene_labels(track, held, count, offset, fps, spans, info, preferred=None):
     return sample_labels(track.labels, samples), is_held
 
 
-def segments(labels, held):
-    """Runs (first, end_exclusive, label, held) of frames with a label; gaps are left out."""
+def segments(labels, held, names):
+    """Runs (first, end_exclusive, label, held) of frames with a label; gaps are left out.
+
+    ``names`` are the label names the indices refer to (``ExpressionTrack.names``).
+    """
     labels, held = np.asarray(labels), np.asarray(held, bool)
     if not len(labels):
         return ()
     change = np.flatnonzero((labels[1:] != labels[:-1]) | (held[1:] != held[:-1])) + 1
     bounds = np.r_[0, change, len(labels)]
-    return tuple((int(first), int(end), LABELS[labels[first]], bool(held[first]))
+    return tuple((int(first), int(end), names[labels[first]], bool(held[first]))
                  for first, end in zip(bounds[:-1], bounds[1:]) if labels[first] >= 0)
 
 

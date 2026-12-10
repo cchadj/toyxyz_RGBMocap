@@ -722,9 +722,11 @@ def build_workspace(w):
     w.face_sensitive.setToolTip(tooltip_text('Also accept faces that MediaPipe finds with low confidence, such as small or turned faces in dance footage. Each face must still belong to the person track. Off by default. Changing it tracks faces again.'))
     w.face_jaw=QCheckBox('Jaw from Lips')
     w.face_jaw.setToolTip(tooltip_text('Open the jaw by the inner-lip gap when the tracked jawOpen stays near zero, as on small faces. Off by default. Changing it tracks faces again.'))
+    w.face_expression_model=QCheckBox('Expression Model')
+    w.face_expression_model.setToolTip(tooltip_text('Label expressions with a trained classifier (HSEmotion, trained on AffectNet) that reads each tracked face from the video, instead of the rule of thumb from the tracked channels. Used by the readout, the Face timeline row and Emotion labels in face export. Runs on CPU; first use downloads a 16 MB model. Off by default. Changing it tracks faces again.'))
     w.face_steady_blinks=QCheckBox('Steady Blinks')
     w.face_steady_blinks.setToolTip(tooltip_text('Smoothed face curves blink both eyes together by the less closed eye, above its resting level over the surrounding second. Helps when a lowered gaze reads as half-closed eyes. Unsmoothed exports keep the tracked values. Off by default.'))
-    for checkbox in (w.face_sensitive,w.face_jaw,w.face_steady_blinks):
+    for checkbox in (w.face_sensitive,w.face_jaw,w.face_expression_model,w.face_steady_blinks):
         face_options.addWidget(checkbox);checkbox.toggled.connect(w.face_options_toggled)
     # MAMMA only, shown for two or more cameras; a project setting, not a default.
     w.face_all_cameras=QCheckBox('Use all cameras')

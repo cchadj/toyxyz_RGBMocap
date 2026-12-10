@@ -27,14 +27,15 @@ class FaceExportControls(QWidget):
         self.smooth.hide()
         self.checkbox.toggled.connect(self.smooth.setVisible)
         layout.addWidget(self.smooth)
-        # Source export only: rule-of-thumb emotion columns in the TXT file, off unless asked for.
+        # Source export only: emotion columns in the TXT file, off unless asked for.
         self.emotion = None
         if emotion:
             self.emotion = QCheckBox('Emotion labels')
             self.emotion.setToolTip('Add emotion and emotion_score columns to the TXT file: a rough rule-of-thumb '
                                     'label (neutral, happy, surprised, sad, angry or disgusted) of the visible '
-                                    'expression from the exported channels. Not a measurement of what the '
-                                    'person feels. Not remembered.')
+                                    'expression from the exported channels. Faces tracked with Expression Model '
+                                    'get that model’s label and probability instead, as in the readout. Not a '
+                                    'measurement of what the person feels. Not remembered.')
             self.emotion.hide()
             self.checkbox.toggled.connect(self.update_emotion)
             self.format.currentIndexChanged.connect(self.update_emotion)

@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from time import monotonic
 
-from .face_data import CAPTURE_OPTIONS, CHANNELS, FaceArchive, POINT_INDEX, POINTS, capture_inputs, face_options, fingerprint, saved_options, save_options, view_names, write
+from .face_data import CAPTURE_OPTIONS, CHANNELS, EXPRESSION_MEMBERS, FaceArchive, POINT_INDEX, POINTS, capture_inputs, expression_arrays, face_options, fingerprint, saved_options, save_options, view_names, write
 
 # Sensitive Detection: small or turned faces often score under MediaPipe's 0.5
 # default. Identity is still checked against the person's track.
@@ -137,14 +137,17 @@ def neutral_index(values, np):
     return np.argmin(score)
 
 
-def track_clip(media, count, fps, actors, boxes, options, task, mp, cv2, np, report, sensitive=None):
+def track_clip(media, count, fps, actors, boxes, options, task, mp, cv2, np, report, sensitive=None,
+               expressions=None):
     """Track each actor's face through one prepared clip.
 
     Returns per-actor landmark geometry, values, validity, landmark extents
     and nose positions in that clip's working pixels. ``boxes`` maps people
     to (boxes, observed) search regions in the same pixels; checked people
     without boxes use the single-person search. Landmarkers and the reader
-    are closed before returning.
+    are closed before returning. ``expressions``, an optional
+    ``face_expression_model.ExpressionRecorder``, classifies each accepted
+    detection from the frame already decoded; it does not change the result.
     """
     sensitive = sensitive or {}
     geometry = np.zeros((len(actors),count,len(POINTS),3),np.float32)
@@ -202,6 +205,8 @@ def track_clip(media, count, fps, actors, boxes, options, task, mp, cv2, np, rep
                 points=candidates[slot][:468,:2]
                 extents[slot,frame]=(*points.min(0),*points.max(0))
                 noses[slot,frame]=candidates[slot][1,:2]
+                if expressions is not None:
+                    expressions.record(slot,frame,image,candidates[slot])
             if frame%15==0 or frame==count-1:
                 report(frame+1)
     return geometry, values, valid, extents, noses
@@ -267,14 +272,22 @@ def capture(project, requested, emit, *, options=None):
         base_options=mp.tasks.BaseOptions(model_asset_path=str(folder/'face_landmarker.task'),
                                          delegate=mp.tasks.BaseOptions.Delegate.CPU),
         running_mode=task.RunningMode.VIDEO,num_faces=1,output_face_blendshapes=True,**sensitive)
+    classifier = None
+    if chosen['expression_model']:
+        from .face_expression_model import load_classifier
+        classifier = load_classifier(face_runtime.expression_model(emit), cv2)
     if views is not None:
         from .face_views import capture_all
         arrays = capture_all(project, info, tracks, actors, views, regions, options, task, mp, cv2, canonical,
-                             emit, sensitive=sensitive, jaw_from_lips=chosen['jaw_from_lips'])
+                             emit, sensitive=sensitive, jaw_from_lips=chosen['jaw_from_lips'], classifier=classifier)
     else:
         report = lambda current: emit('progress',current=current,total=count,message='Tracking faces')
+        recorder = None
+        if classifier is not None:
+            from .face_expression_model import ExpressionRecorder
+            recorder = ExpressionRecorder(classifier, len(actors), count, cv2)
         geometry, values, valid, extents, _ = track_clip(media, count, fps, actors, boxes, options,
-                                                         task, mp, cv2, np, report, sensitive)
+                                                         task, mp, cv2, np, report, sensitive, recorder)
         if chosen['jaw_from_lips']:
             lips_open(geometry,values,valid,CHANNELS,np)
         offsets=np.zeros(geometry.shape[:-1]+(2,),dtype=np.float32)
@@ -289,11 +302,17 @@ def capture(project, requested, emit, *, options=None):
         # Landmark extents of accepted detections, per view, in working pixels.
         arrays = dict(valid=valid, values=values, offsets=offsets, face_boxes=extents[:, None],
                       views=np.asarray(view_names(info)))
+        if recorder is not None:
+            arrays.update(expression_arrays(recorder.probabilities, recorder.valence_arousal, recorder.classified))
+    if classifier is not None:
+        for i, mask in enumerate(arrays['valid']):
+            emit('info', message=f'Expression Model Person {actors[i]}: {int(arrays["expression_classified"][i].sum())}'
+                                 f'/{int(mask.sum())} detected frames classified.')
     media,info,tracks=capture_inputs(project)
     if fingerprint(project,media,info,tracks,options=chosen)!=identity:
         raise ValueError('The input or Person tracks changed during face capture.')
     extra = {key: arrays.pop(key) for key in ('face_boxes', 'views', 'view_valid', 'view_weights',
-                                               'fusion', 'occlusion') if key in arrays}
+                                               'fusion', 'occlusion', *EXPRESSION_MEMBERS) if key in arrays}
     write(project,identity=identity,ids=np.asarray(actors,dtype=np.int32),channels=np.asarray(CHANNELS),
           **arrays,indices=indices,weights=weights,binding_type=binding,
           capture_options=np.asarray([key for key in CAPTURE_OPTIONS if chosen[key]],dtype=str),**extra)

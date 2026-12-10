@@ -7,11 +7,12 @@ from PySide6.QtWidgets import QScrollBar, QSlider, QSizePolicy, QStyle, QToolBut
 import numpy as np
 from .theme import current_appearance, theme_color, ui_px
 from .footlock_editor import BODY_SUMMARY_LABEL, CONTACT_LABELS, OPTIONS_SUMMARY_LABEL, FootLockEditor
-from .face_emotion import ESTIMATE_NOTE
+from .face_emotion import ESTIMATE_NOTE, MODEL_NAME, MODEL_NOTE, estimate_note
 from .face_timeline import (CHANNEL_FILL_ALPHA, CHANNEL_GRID, CHANNEL_LINE, EXPRESSION_STYLES, HATCH_TINT_ALPHA,
                             NEUTRAL_ALPHA, SOLID_INK, channel_region, column_extents)
 FACE_ROW_LABEL = 'Face'
 FACE_ROW_TIP = 'Rule-of-thumb expression label of the selected person on each frame. ' + ESTIMATE_NOTE
+MODEL_ROW_TIP = 'Expression Model label of the selected person on each frame. ' + MODEL_NOTE
 # The expanded Face row shows its channel graphs in a band of this many rows, scrolled through the rest.
 FACE_CHANNEL_ROWS = 6
 FACE_CHANNEL_PAD = 3  # Pixels (before UI scale) between a channel row's edges and its graph's 1 and 0.
@@ -47,6 +48,7 @@ class TimelineSlider(FootLockEditor,QSlider):
         self._trim_drag = None
         # Face row: None hides it; otherwise (first, end, label, held) runs, see set_expressions.
         self.expressions = None
+        self.expression_method = None  # Labelling method of the runs, for the tooltips.
         self.expression_revision = 0
         self._expression_starts, self._expression_ends = [], []
         # Channel band under the Face row: None, or (names, values, samples, held), see set_face_channels.
@@ -167,15 +169,18 @@ class TimelineSlider(FootLockEditor,QSlider):
             self._clamp_view()
         self.update()
 
-    def set_expressions(self, segments):
+    def set_expressions(self, segments, method=None):
         """Show the Face row with these runs, or hide it with None.
 
         ``segments`` is an iterable of (first, end_exclusive, label, held) on this
-        timeline's frames, sorted and not overlapping; ``label`` is one of
-        face_emotion.LABELS and ``held`` marks frames that repeat an earlier
-        detection. Frames outside every run are drawn empty. An empty iterable
-        shows the row without runs. Repaints only when the data change.
+        timeline's frames, sorted and not overlapping; ``label`` is a label of
+        face_timeline.EXPRESSION_STYLES and ``held`` marks frames that repeat an
+        earlier detection. Frames outside every run are drawn empty. An empty
+        iterable shows the row without runs. ``method`` (ExpressionTrack.method,
+        the rule of thumb by default) chooses the tooltips' note. Repaints only
+        when the data change.
         """
+        self.expression_method = method
         value = None if segments is None else tuple(
             (int(first), int(end), str(label), bool(held)) for first, end, label, held in segments)
         if value == self.expressions:
@@ -431,12 +436,12 @@ class TimelineSlider(FootLockEditor,QSlider):
         if not self._in_face_row(point):
             return ''
         if point.x() < self.LEFT:
-            return FACE_ROW_TIP
+            return MODEL_ROW_TIP if self.expression_method == MODEL_NAME else FACE_ROW_TIP
         segment = self.expression_at(self._frame_at_x(point.x()))
         if segment is None:
             return 'No face data on this frame'
         first, end, label, held = segment
-        return f'{label} · frames {first + 1}–{end}' + (' · held' if held else '') + '\n' + ESTIMATE_NOTE
+        return f'{label} · frames {first + 1}–{end}' + (' · held' if held else '') + '\n' + estimate_note(self.expression_method)
 
     def _expression_brush(self, label):
         _, dark, light, hatched = next(style for style in EXPRESSION_STYLES if style[0] == label)

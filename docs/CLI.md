@@ -155,14 +155,16 @@ Camera centers, body motion, and the source camera files stay unchanged.
   export. Facial export and Unreal streaming use smoothed curves by
   default. `export --raw-face` selects raw curves. The export result lists
   face files and reports any face-export errors alongside saved body files.
-  `export --face txt --face-emotion` adds the rule-of-thumb `emotion` and
-  `emotion_score` columns; `--face-emotion` is refused with any other `--face`
-  choice. See [Expression readout and emotion labels](USER_GUIDE.md#expression-readout-and-emotion-labels).
-- `face track --sensitive-detection`, `--jaw-from-lips` and `--steady-blinks`
-  turn on the Track Face options; the `--no-` forms turn them off. Omitted
-  options keep the project's saved choice, and a new project starts with all
-  three off. The first two track faces again; Steady Blinks only changes
-  smoothed curves.
+  `export --face txt --face-emotion` adds the `emotion` and `emotion_score`
+  columns: rule-of-thumb labels, or the Expression Model's labels and
+  probabilities for faces tracked with it. `--face-emotion` is refused with any
+  other `--face` choice. See [Expression readout and emotion labels](USER_GUIDE.md#expression-readout-and-emotion-labels).
+- `face track --sensitive-detection`, `--jaw-from-lips`, `--expression-model`
+  and `--steady-blinks` turn on the Track Face options; the `--no-` forms turn
+  them off. Omitted options keep the project's saved choice, and a new project
+  starts with all four off. The first three track faces again; Steady Blinks
+  only changes smoothed curves. `--expression-model` labels expressions with a
+  trained classifier; its first use downloads a 16 MB model into the app cache.
 - `face track --all-cameras` tracks faces in every camera of a MAMMA project
   with two or more cameras and combines them per frame; `--no-all-cameras`
   uses the first camera only. Omitted, the saved choice is kept; a project

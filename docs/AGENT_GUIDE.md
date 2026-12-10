@@ -308,10 +308,11 @@ copies the archive and preserves the timestamps used to validate it.
 Track Face keeps enabled options in the model folder's `project.json` after
 a successful job. The face archive records the applied capture options with
 the arrays so it stays readable if saving the preferences is interrupted.
-Sensitive Detection (MediaPipe confidences 0.1) and Jaw from Lips (jawOpen
-raised to the inner-lip gap over eye width) join the capture fingerprint only
-when enabled. Captures with both off keep the existing identity and format
-version. Recomputing a capture includes previously archived people alongside
+Sensitive Detection (MediaPipe confidences 0.1), Jaw from Lips (jawOpen
+raised to the inner-lip gap over eye width) and Expression Model join the
+capture fingerprint only when enabled; new options go at the end of
+`FACE_OPTIONS` and `CAPTURE_OPTIONS`. Captures with all of them off keep the
+existing identity and format version. Recomputing a capture includes previously archived people alongside
 the checked people. Steady Blinks affects smoothed curves and reuses the
 existing face capture. The GUI restores saved options or local defaults.
 Per-person validity determines a deterministic
@@ -543,6 +544,48 @@ every other column, labelling that file's exported rows (held rows use the held
 values; missing and reference rows are blank). Without the key the TXT, the
 Live Link CSV and character shape keys are unchanged. Tests:
 `tests/test_face_emotion.py` and `tests/test_face_readout_gui.py`.
+
+**Expression Model** (`expression_model`, off by default) adds a trained
+classifier: HSEmotion/EmotiEffLib `enet_b0_8_va_mtl` (EfficientNet-B0,
+AffectNet, eight class logits then valence and arousal). Only with the option
+on, the worker fetches it with `face_runtime.expression_model()` into
+`HOME/cache/face_expression_model/` (outside the lock-hashed MediaPipe
+folder, so `installer/face-windows.lock` and its cache stay as they are):
+pinned URL, size and SHA-256, streamed to a temporary file and moved into place,
+reused while it verifies; every failure says to untick the option.
+`face_expression_model.py` (numpy; OpenCV passed in) holds the crop (tight
+landmark box clipped and truncated, not squared, as in the authors' MediaPipe
+demo), the preprocessing (RGB, 224 x 224, /255, ImageNet mean/std, NCHW
+float32), `softmax`, `ExpressionRecorder` and `fuse_views`. Only
+`load_classifier` and `OpenCvClassifier` touch OpenCV DNN (`readNetFromONNX`
+with its default CPU backend); tests inject a fake classifier. `track_clip`
+takes an optional recorder that classifies each accepted detection from the
+frame it already decoded; without one it is unchanged. Crops under
+`MIN_CROP_PX` (24) and non-finite outputs are skipped. With Use all cameras each
+view's usable detections are classified, and `fuse_views` combines them per
+frame with the channels' normalised view weights over the views classified
+there; a frame whose classified views all have zero weight stays unclassified.
+`face_capture.npz` then gains `EXPRESSION_MEMBERS`: per person and frame the
+probabilities, valence/arousal and a classified mask, plus the model name and
+class names. `FaceArchive` requires them exactly when the saved capture option
+is on, with the known model and class order, matching shapes and dtypes,
+finite values and classified frames inside valid frames; anything else is
+`Invalid face tracking data.` Older archives load as before.
+
+`face_emotion.model_labels()` smooths the probabilities with `smooth_scores`
+over classified frames and switches away from the current label only when
+another beats it by `MARGIN`; unclassified frames get -1. `ExpressionTrack`
+carries `names` and `method`; `archive_expressions()` returns model tracks for
+every slot of an archive with model output, else rule tracks, and consumers
+take label names from the track (`face_timeline.segments(..., names)`). The
+readout appends the smoothed probability as a whole percentage, and the readout
+and Face row tooltips use `estimate_note(method)`. `EXPRESSION_STYLES` gives
+fearful and contemptuous the hatched twin of surprised's and happy's hues, so
+there is still no fifth hue. The TXT export with `emotion` writes the model's
+per-capture-frame labels (the readout's) and names the method in its header;
+the rule export is unchanged. Valence and arousal are stored for later use only.
+Tests: `tests/test_face_expression_model.py` and
+`tests/test_face_expression_gui.py`.
 
 ### PromptHMR setup and verification
 

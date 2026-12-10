@@ -4,13 +4,14 @@ import json
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QLabel, QSizePolicy
 from .face_data import FILE, face_options, manifest, root_for, saved_options
-from .face_emotion import ESTIMATE_NOTE
+from .face_emotion import ESTIMATE_NOTE, MODEL_LABELS, MODEL_NAME, archive_method, estimate_note
 
 FACE_OPTION_BOXES = (('sensitive_detection', 'face_sensitive'), ('jaw_from_lips', 'face_jaw'),
-                     ('steady_blinks', 'face_steady_blinks'))
+                     ('expression_model', 'face_expression_model'), ('steady_blinks', 'face_steady_blinks'))
 QWIDGETSIZE_MAX = 16777215
-READOUT_TIP = ('Expression readout for the selected person: a rough label and the strongest tracked channels '
-               'on this frame. ' + ESTIMATE_NOTE)
+READOUT_LEAD = ('Expression readout for the selected person: a rough label and the strongest tracked channels '
+                'on this frame. ')
+READOUT_TIP = READOUT_LEAD + ESTIMATE_NOTE
 
 
 class FaceReadout(QLabel):
@@ -20,17 +21,18 @@ class FaceReadout(QLabel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.full = ''
+        self.method = None  # Labelling method of the text (ExpressionTrack.method); None for the rule.
         self.setObjectName('muted')
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.hide()
 
-    def show_text(self, text):
-        if text == self.full and (not self.isHidden()) == bool(text):
+    def show_text(self, text, method=None):
+        if text == self.full and method == self.method and (not self.isHidden()) == bool(text):
             return
         from .tooltips import tooltip_text
-        self.full = text
-        self.setToolTip(tooltip_text(text + '\n\n' + READOUT_TIP) if text else '')
+        self.full, self.method = text, method
+        self.setToolTip(tooltip_text(text + '\n\n' + READOUT_LEAD + estimate_note(method)) if text else '')
         self.elide()
         self.setVisible(bool(text))
 
@@ -40,8 +42,11 @@ class FaceReadout(QLabel):
         self.resized.emit()
 
     def wanted(self):
-        # Room for any label word; below it the Motion fps label gives way.
-        return self.fontMetrics().horizontalAdvance('disgusted …')
+        # Room for any label word (with the model's percentage); below it the Motion fps label gives way.
+        metrics = self.fontMetrics()
+        if self.method == MODEL_NAME:
+            return max(metrics.horizontalAdvance(name + ' 100% …') for name in MODEL_LABELS)
+        return metrics.horizontalAdvance('disgusted …')
 
     def elide(self):
         self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, max(0, self.width())))
@@ -259,7 +264,7 @@ class FaceWorkspace:
         else:
             samples, is_held = face_timeline.single_video_samples(held, count, state, archive.info)
         labels = face_timeline.sample_labels(archive.expressions[slot].labels, samples)
-        result = (face_timeline.segments(labels, is_held),
+        result = (face_timeline.segments(labels, is_held, archive.expressions[slot].names),
                   (tuple(archive.channels), archive.values[slot], samples, is_held))
         self._face_timeline_memo = (inputs, result)
         return result
@@ -282,7 +287,7 @@ class FaceWorkspace:
             segments = self.face_timeline_segments()
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             segments = None
-        slider.set_expressions(segments)
+        slider.set_expressions(segments, self.face_expression_method())
         if not hasattr(slider, 'set_face_channels'):
             return
         try:
@@ -290,6 +295,10 @@ class FaceWorkspace:
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             channels = None
         slider.set_face_channels(*(channels or (None,)))
+
+    def face_expression_method(self):
+        """Labelling method of the overlay archive's expressions (the rule of thumb without one)."""
+        return archive_method(getattr(self.motion_view, 'face_archive', None))
 
     def face_readout_text(self):
         """Readout for the presented frame from the prepared overlay archive; no file access."""
@@ -333,7 +342,7 @@ class FaceWorkspace:
             text = self.face_readout_text()
         except (ValueError, KeyError, IndexError, TypeError):
             text = ''
-        label.show_text(text)
+        label.show_text(text, self.face_expression_method())
         self.fit_face_readout()
 
     def fit_face_readout(self):

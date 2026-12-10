@@ -140,14 +140,18 @@ def observations(view, actors, bodies, extents, noses, valid, fractions):
 
 
 def capture_all(project, info, tracks, actors, views, regions, options, task, mp, cv2, canonical, emit,
-                *, sensitive=None, jaw_from_lips=False):
+                *, sensitive=None, jaw_from_lips=False, classifier=None):
     """Track, score and fuse every camera; returns the archive arrays.
 
     Capture options apply per view exactly as for one camera: ``sensitive``
     holds the landmarker confidence settings and Jaw from Lips raises each
     view's jawOpen from that view's own lip gap before the views are fused.
+    With a ``classifier`` (Expression Model) each view's used detections are
+    classified and fused with the same per-view weights as the channels.
     """
     from .face_capture import lips_open, neutral_index, track_clip
+    from .face_data import expression_arrays
+    from .face_expression_model import CLASSES, ExpressionRecorder, fuse_views
     from .face_surface import expression_offsets
     from .face_tracks import read_bodies
 
@@ -164,8 +168,9 @@ def capture_all(project, info, tracks, actors, views, regions, options, task, mp
         def report(current, index=index, view=view):
             emit('progress', current=index*count + current, total=len(views)*count,
                  message=f'Tracking faces · camera {view.name} ({index + 1}/{len(views)})')
+        recorder = None if classifier is None else ExpressionRecorder(classifier, len(actors), count, cv2)
         geometry, values, valid, extents, noses = track_clip(view.video, count, fps, actors, boxes, options,
-                                                             task, mp, cv2, np, report, sensitive)
+                                                             task, mp, cv2, np, report, sensitive, recorder)
         masks, ids, problem = mask_identities(work, view, tracks, count)
         fractions = occlusion(view, masks, ids, actors, bodies, extents, valid)
         scores, facing, lateral = observations(view, actors, bodies, extents, noses, valid, fractions)
@@ -178,15 +183,25 @@ def capture_all(project, info, tracks, actors, views, regions, options, task, mp
                                  + ('is partly scored.' if states[-1] == 'partial' else 'is not scored.'))
         per_view.append(dict(geometry=geometry, values=values, valid=usable, extents=extents,
                              scores=scores, facing=facing, lateral=lateral))
+        if recorder is not None:
+            per_view[-1].update(probabilities=recorder.probabilities, affect=recorder.valence_arousal,
+                                classified=recorder.classified & usable)
     actors_n, views_n = len(actors), len(views)
     view_valid = np.stack([item['valid'] for item in per_view], axis=1)
     weights = np.zeros((actors_n, views_n, count), np.float32)
     values = np.zeros((actors_n, count, len(CHANNELS)), np.float32)
     valid = view_valid.any(axis=1)
     offsets = np.zeros((actors_n, count, len(POINTS), 2), np.float32)
+    model = None
+    if classifier is not None:
+        model = (np.zeros((actors_n, count, len(CLASSES)), np.float32),
+                 np.zeros((actors_n, count, 2), np.float32), np.zeros((actors_n, count), bool))
     for slot in range(actors_n):
         w = fusion.view_weights(np.stack([item['scores'][slot] for item in per_view]), view_valid[slot], fps)
         weights[slot] = w
+        if model is not None:
+            model[0][slot], model[1][slot], model[2][slot] = fuse_views(
+                *(np.stack([item[key][slot] for item in per_view]) for key in ('probabilities', 'affect', 'classified')), w)
         fused = fusion.fuse(np.stack([item['values'][slot] for item in per_view]), w,
                             np.stack([item['facing'][slot] for item in per_view]),
                             np.stack([item['lateral'][slot] for item in per_view]), CHANNELS)
@@ -215,7 +230,10 @@ def capture_all(project, info, tracks, actors, views, regions, options, task, mp
         detail = ', '.join(f'{view.name} {int(view_valid[slot, v].sum())}' for v, view in enumerate(views))
         emit('info', message=f'Face tracking Person {actor}: {int(valid[slot].sum())}/{count} frames detected '
                              f'in at least one camera ({detail}).')
-    return dict(valid=valid, values=values, offsets=offsets, face_boxes=face_boxes,
-                views=np.asarray([view.name for view in views]), view_valid=view_valid,
-                view_weights=weights, fusion=np.asarray(f'all_cameras/{fusion.FUSION_VERSION}'),
-                occlusion=np.asarray(states))
+    arrays = dict(valid=valid, values=values, offsets=offsets, face_boxes=face_boxes,
+                  views=np.asarray([view.name for view in views]), view_valid=view_valid,
+                  view_weights=weights, fusion=np.asarray(f'all_cameras/{fusion.FUSION_VERSION}'),
+                  occlusion=np.asarray(states))
+    if model is not None:
+        arrays.update(expression_arrays(*model))
+    return arrays
