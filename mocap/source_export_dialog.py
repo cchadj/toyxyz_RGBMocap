@@ -99,7 +99,7 @@ class SourceExportDialog(QDialog):
         if parent is not None and hasattr(parent,'camera_tools'):self.translation_scale.setValue(parent.camera_tools.scale.value())
         self.translation_scale.setToolTip('Approximate saved camera movement. 0 fixes the camera center; 1 uses the estimate. This does not change the source animation.')
         self.scale_label=QLabel('Camera movement scale');form.addRow(self.scale_label,self.translation_scale)
-        self.face_export = FaceExportControls()
+        self.face_export = FaceExportControls(emotion=True)
         layout.addWidget(self.face_export)
         self.box_export = BoxExportControls()
         layout.addWidget(self.box_export)
@@ -213,7 +213,8 @@ class SourceExportDialog(QDialog):
     def resettable_controls(self):
         return dict(self.remembered_controls(), blend_layout=self.blend_layout,
                     whole_scene=self.whole_scene, animate_camera=self.animate_camera,
-                    background_refine=self.background_refine,**self.box_export.controls())
+                    background_refine=self.background_refine,**self.face_export.reset_controls(),
+                    **self.box_export.controls())
 
     def remembered_controls(self):
         # Take scope and chosen takes belong to the open project; they are not remembered.

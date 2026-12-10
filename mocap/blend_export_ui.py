@@ -39,6 +39,8 @@ def export_scene(w, takes):
         spec=dict(root=str(w.people_root),kind=w.active_result,people=people,takes=take_paths,target=str(target),
                   export_face=options.get('export_face',False),face_format=options.get('face_format','txt'),
                   smooth_face=options.get('smooth_face',False))
+        if options.get('face_emotion'):
+            spec['face_emotion']=True
         if options.get('export_boxes'):
             spec.update(export_boxes=True,boxes_format=options.get('boxes_format','json'))
         atomic_json(request,spec)

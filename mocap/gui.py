@@ -1262,6 +1262,7 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         else:
             self.motion_view.update()
         self.publish_presented_stream_frame()
+        self.update_face_readout()
         if self.timer.isActive():
             now = time.perf_counter()
             self.presented_times.append(now)

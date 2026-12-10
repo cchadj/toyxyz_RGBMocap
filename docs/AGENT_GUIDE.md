@@ -472,6 +472,44 @@ none of its files enter an inference cache identity. See
 `tests/test_face_multiview.py` (stubbed MediaPipe) and
 `tests/test_face_cameras_gui.py`.
 
+### Expression readout and emotion labels
+
+`face_emotion.py` (numpy only, `EMOTION_VERSION` 1, `NAME`
+`rule_of_thumb_v1`) scores `happy`, `surprised`, `sad`, `angry` and
+`disgusted` from left/right-averaged ARKit channels with the weights in
+`emotion_scores()` and the user guide. It is a documented rule of thumb, not a
+trained model; there is no fear label because fear and surprise use the same
+channels. `sequence_labels()` low-passes the scores over present frames only
+(edge- and gap-normalised Hann, `WINDOW_S` 0.15 s), then labels them in capture
+order: on at `ON` 0.35, kept until below `OFF` 0.25 or beaten by `MARGIN` 0.05
+by a label at `ON` or above, otherwise `neutral`. Missing frames get label -1
+and no score; the score of `neutral` is 1 minus the highest score.
+`strongest()` lists up to `TOP` 3 channels at `STRONG` 0.15 or above, without
+`eyeLook*` and `tongueOut`.
+
+The viewport readout (`face_ui.FaceReadout`, in the header's free space left of
+the overlay toggles so that showing it moves none of them) reads
+`archive.expressions`, which `face_smoothing.prepare_archive()` computes once on
+the playback loader thread from the same smoothed, neutral-calibrated values as
+the overlay and the Unreal stream. Per presented frame the GUI only resolves the
+sample (`FaceArchive.resolve` with the scene take's start/fps, or the
+single-video manifest cached in `update_face_overlay`, renewed with the
+overlay's own manifests) and indexes the track: no
+file access. It follows the person used by **Set Neutral**, needs **Face
+Overlay** and the overlay archive, and stays hidden for ViDiHand2. The label
+elides in a narrow header and shows the full text in its tooltip.
+
+**Emotion labels** (`FaceExportControls(emotion=True)`, source export only)
+adds `face_emotion` to the options only when checked with TXT; it is in the
+dialog's resettable controls but not in `remembered_controls`. The key travels
+through `workflow_jobs.export_row`, the MAMMA scene request, `face_export.plan`
+and `export --face txt --face-emotion`. `write_txt(..., emotion=True)` adds
+`# emotion=...` after the other comment lines and `emotion`, `emotion_score` after
+every other column, labelling that file's exported rows (held rows use the held
+values; missing and reference rows are blank). Without the key the TXT, the
+Live Link CSV and character shape keys are unchanged. Tests:
+`tests/test_face_emotion.py` and `tests/test_face_readout_gui.py`.
+
 ### PromptHMR setup and verification
 
 Follow [the detailed setup/workflow guide](models/PROMPTHMR.md). It is a

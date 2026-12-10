@@ -155,6 +155,9 @@ Camera centers, body motion, and the source camera files stay unchanged.
   export. Facial export and Unreal streaming use smoothed curves by
   default. `export --raw-face` selects raw curves. The export result lists
   face files and reports any face-export errors alongside saved body files.
+  `export --face txt --face-emotion` adds the rule-of-thumb `emotion` and
+  `emotion_score` columns; `--face-emotion` is refused with any other `--face`
+  choice. See [Expression readout and emotion labels](USER_GUIDE.md#expression-readout-and-emotion-labels).
 - `face track --sensitive-detection`, `--jaw-from-lips` and `--steady-blinks`
   turn on the Track Face options; the `--no-` forms turn them off. Omitted
   options keep the project's saved choice, and a new project starts with all

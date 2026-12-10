@@ -295,6 +295,62 @@ Original capture data remain unchanged; existing projects need no new capture. B
 is empty. Distant, heavily turned
 or obscured faces can lead to longer held intervals.
 
+#### Expression readout and emotion labels
+
+When **Face Overlay** is on, the 3D Viewport header shows a short readout to the
+left of the overlay toggles for the person selected in the **People** list, the
+same person that **Set Neutral** uses. It shows a rough expression label and up to three of the
+strongest channels on the current frame, for example
+`surprised · browInnerUp 0.72 · mouthPucker 0.66`. It uses the same smoothed,
+neutral-calibrated values as the overlay and Unreal face streaming. Channels at
+0.15 or above are listed; gaze (`eyeLook…`) and `tongueOut` are left out, so
+`neutral` alone means that no other channel reached 0.15. `held from N` marks a
+frame that repeats the expression detected at capture frame N, and
+`Face: no detection yet` appears before the first detection. A narrow header
+shortens the text from the right, so the label stays readable longest; hover
+over it to read all of it. The readout is hidden
+without current face data, while **Track Face** is off and for ViDiHand2.
+
+In the export dialog, **Emotion labels** appears beside **Smooth Face** when
+**Export Face** uses **RGB MoCap Face (.txt)**. It is off by default, **Defaults**
+turns it off and it is not remembered. When it is on, the TXT file gets a
+comment line `# emotion=rule_of_thumb_v1; labels=neutral,happy,surprised,sad,angry,disgusted`
+and two more columns, `emotion` and `emotion_score`, after every other column.
+In the command line, add `--face-emotion` to `export --face txt`. Without the
+option the TXT file is unchanged. The Live Link Face CSV and character shape
+keys never include labels.
+
+The labels are a rule of thumb, not a trained model. Each label has a score
+from 0 to 1, a weighted sum of channels with left and right channels averaged:
+
+| Label | Score |
+| --- | --- |
+| happy | 0.75 mouthSmile + 0.25 cheekSquint |
+| surprised | 0.35 browInnerUp + 0.25 browOuterUp + 0.25 eyeWide + 0.15 jawOpen |
+| sad | 0.6 mouthFrown + 0.4 browInnerUp × (1 − browOuterUp) |
+| angry | 0.5 browDown + 0.2 noseSneer + 0.15 mouthPress + 0.15 eyeSquint |
+| disgusted | 0.5 noseSneer + 0.35 mouthUpperUp + 0.15 browDown |
+
+Scores are smoothed over about ±0.15 seconds. A label starts when its score
+reaches 0.35 and stays until the score falls below 0.25, or until another label
+that has reached 0.35 is at least 0.05 higher. Otherwise the label is
+`neutral`. `emotion_score` is the smoothed score of the label; for `neutral`
+it is 1 minus the highest score. There is no fear label: with these channels a
+fearful face cannot be told apart from a surprised one.
+
+Limitations:
+
+- The rule has not been validated. It describes visible facial movement only,
+  not what a person feels.
+- Labels are unreliable on small, blurred or turned faces, whose channels are
+  weak or noisy.
+- Frames held from an earlier detection repeat that detection's expression and
+  label.
+- TXT labels come from the values exported in that file, so they follow
+  **Smooth Face** and the neutral calibration, and held rows count as frames.
+  They can differ from the readout near detection gaps or with **Smooth Face**
+  off.
+
 #### Use all cameras (MAMMA)
 
 **Use all cameras** appears with the Track Face options for a MAMMA project with
@@ -385,6 +441,7 @@ outputs from the same capture. The setting affects the exported expressions.
 | `state`, `last_detected_source_frame` | `tracked`, `held`, `missing` or `reference`, plus the source frame that supplied the expression. |
 | ARKit channel names | Expression weights from 0 to 1. `tongueOut` is unsupported and uses zero where an expression is present. Missing values are blank. |
 | `cameras`, `camera_weights` | Only for **Use all cameras** captures, after the channels: the cameras that supplied the row's expression and their weights, separated by `;`, for example `A001;C001` and `0.6200;0.3800`. Blank on `missing` and `reference` rows; `held` rows show the cameras of the held frame. A comment line `# cameras=[...]` lists every camera. |
+| `emotion`, `emotion_score` | Only with **Emotion labels**, after every other column: the rule-of-thumb expression label and its score. Blank on `missing` and `reference` rows; `held` rows use the held expression. See [Expression readout and emotion labels](#expression-readout-and-emotion-labels). |
 
 Captures from one camera write the same TXT as before. The Live Link Face CSV
 is the same for one or several cameras.

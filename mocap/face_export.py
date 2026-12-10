@@ -42,7 +42,8 @@ def plan(request, stage):
         state=load_people(root)
         rows=[dict(project=str(safe_child(root,take['project'])),target=payload['target'],
                    rig_name=person['name'],export_face=True,
-                   face_format=payload.get('face_format','txt'),smooth_face=payload.get('smooth_face',False))
+                   face_format=payload.get('face_format','txt'),smooth_face=payload.get('smooth_face',False),
+                   **({'face_emotion':True} if payload.get('face_emotion') else {}))
               for person,take in scene_take_rows(state,payload['people'],payload.get('takes'))]
         origin=float(manifest(root)['start'])
         leading=False
@@ -86,7 +87,18 @@ def camera_columns(archive, slot, sample):
     return [';'.join(name for name, _ in used), ';'.join(f'{weight:.4f}' for _, weight in used)]
 
 
-def write_txt(stream, archive, project, state, offset, leading, name, filtered):
+def emotion_columns(rows, channels, fps):
+    """Rule-of-thumb label and score per exported row, from that file's values."""
+    from .face_emotion import LABELS, sequence_labels
+    values = np.full((len(rows), len(channels)), np.nan)
+    for index, weights in enumerate(rows):
+        if weights is not None:
+            values[index] = weights
+    labels, scores = sequence_labels(values, channels, fps)
+    return [['', ''] if label < 0 else [LABELS[label], f'{score:.4f}'] for label, score in zip(labels, scores)]
+
+
+def write_txt(stream, archive, project, state, offset, leading, name, filtered, emotion=False):
     fps=float(state['fps'])
     cameras=multi_camera(archive)
     stream.write('# rgbmocap_face_v1\n')
@@ -98,20 +110,28 @@ def write_txt(stream, archive, project, state, offset, leading, name, filtered):
     if cameras:
         stream.write('# cameras='+json.dumps(archive.views,ensure_ascii=False)
                      +'; camera_weights=normalized_expression_weights; separator=semicolon\n')
+    frames=list(expression_frames(archive, project, state, filtered))
+    if emotion:
+        from .face_emotion import LABELS, NAME
+        stream.write(f'# emotion={NAME}; labels={",".join(LABELS)}\n')
+        emotions=emotion_columns([weights for *_, weights in frames], archive.channels, fps)
     writer=csv.writer(stream,delimiter='\t',lineterminator='\n')
     writer.writerow(['export_frame','export_seconds','source_frame','source_seconds',
                      'state','last_detected_source_frame',*archive.channels,
-                     *(['cameras','camera_weights'] if cameras else [])])
+                     *(['cameras','camera_weights'] if cameras else []),
+                     *(['emotion','emotion_score'] if emotion else [])])
     if leading:
         index=offset-1
-        writer.writerow([index,f'{index/fps:.9f}','','','reference','',*([0.]*52),*(['',''] if cameras else [])])
+        writer.writerow([index,f'{index/fps:.9f}','','','reference','',*([0.]*52),*(['',''] if cameras else []),
+                         *(['',''] if emotion else [])])
     slot=archive.index.get(state.get('person_id',1))
-    for frame, sample, source, weights in expression_frames(archive, project, state, filtered):
+    for row, (frame, sample, source, weights) in enumerate(frames):
         label='missing' if sample<0 else 'tracked' if sample==source else 'held'
         coeff=['']*52 if weights is None else [f'{v:.7f}' for v in weights]
         writer.writerow([frame+offset,f'{(frame+offset)/fps:.9f}',source,
             f'{state["start"]+frame/fps:.9f}',label,sample if sample>=0 else '',*coeff,
-            *(camera_columns(archive,slot,sample) if cameras else [])])
+            *(camera_columns(archive,slot,sample) if cameras else []),
+            *(emotions[row] if emotion else [])])
 
 
 def live_link_timecode(frame, fps):
@@ -163,14 +183,14 @@ def hold_missing(rows, width):
     return out
 
 
-def write_sidecar(destination, archive, project, state, offset, leading, name, *, filtered=None):
+def write_sidecar(destination, archive, project, state, offset, leading, name, *, filtered=None, emotion=False):
     temp=destination.with_name('.'+uuid4().hex+'.partial')
     try:
         with temp.open('w',encoding='utf8',newline='') as stream:
             if destination.suffix == '.csv':
                 write_live_link_csv(stream, archive, project, state, offset, leading, filtered)
             else:
-                write_txt(stream, archive, project, state, offset, leading, name, filtered)
+                write_txt(stream, archive, project, state, offset, leading, name, filtered, emotion)
         for version in range(1,10000):
             target=destination if version==1 else destination.with_name(f'{destination.stem}_{version}{destination.suffix}')
             try:
@@ -219,7 +239,8 @@ def publish(rows, emit):
                                                        smooth=smoothing, frames=calibration)
                 filtered = smoothed[key]
             written = write_sidecar(destination, archive, project, state, offset, leading,
-                                    row.get('rig_name','Person '+str(person)), filtered=filtered)
+                                    row.get('rig_name','Person '+str(person)), filtered=filtered,
+                                    emotion=bool(row.get('face_emotion')) and extension == '.txt')
             emit('info', message=f'Exported face {extension[1:].upper()}: {written}', face_output=str(written))
         except (OSError,ValueError,KeyError,IndexError) as error:
             message = f'Face export for {row.get("rig_name","selected person")}: {error}'

@@ -1,11 +1,50 @@
 """Link the optional face worker to the ordinary offline processing queue."""
 import json
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtWidgets import QLabel, QSizePolicy
 from .face_data import FILE, face_options, manifest, root_for, saved_options
 
 FACE_OPTION_BOXES = (('sensitive_detection', 'face_sensitive'), ('jaw_from_lips', 'face_jaw'),
                      ('steady_blinks', 'face_steady_blinks'))
+QWIDGETSIZE_MAX = 16777215
+READOUT_TIP = ('Expression readout for the selected person: a rough label and the strongest tracked channels '
+               'on this frame. A rule-of-thumb estimate of the visible expression from the tracked channels, '
+               'not a measurement of what the person feels.')
+
+
+class FaceReadout(QLabel):
+    """Compact expression text that elides instead of widening the viewport header."""
+    resized = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.full = ''
+        self.setObjectName('muted')
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.hide()
+
+    def show_text(self, text):
+        if text == self.full and (not self.isHidden()) == bool(text):
+            return
+        from .tooltips import tooltip_text
+        self.full = text
+        self.setToolTip(tooltip_text(text + '\n\n' + READOUT_TIP) if text else '')
+        self.elide()
+        self.setVisible(bool(text))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.elide()
+        self.resized.emit()
+
+    def wanted(self):
+        # Room for any label word; below it the Motion fps label gives way.
+        return self.fontMetrics().horizontalAdvance('disgusted …')
+
+    def elide(self):
+        self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, max(0, self.width())))
 
 
 class FaceWorkspace:
@@ -170,6 +209,64 @@ class FaceWorkspace:
         self.reset_neutral_face.setEnabled(bool(ready and frame is not None))
         self.neutral_face_note.setText(name + (' · Neutral frame ' + str(frame + 1)
                                                if frame is not None else ' · Neutral: Default'))
+        self.update_face_readout()
+
+    def face_readout_text(self):
+        """Readout for the presented frame from the prepared overlay archive; no file access."""
+        archive = self.motion_view.face_archive
+        if (archive is None or not self.face_overlay.isChecked() or self.model_choice.currentData() == 'vidihand2'
+                or getattr(archive, 'expressions', None) is None):
+            return ''
+        try:
+            ident = self.neutral_face_person()['id']
+        except (ValueError, AttributeError, KeyError, TypeError):
+            return ''
+        if ident not in archive.index:
+            return ''
+        project, frame = self.project, self.motion_view.index
+        if self.people_state:
+            if self.scene_data is None:
+                return ''
+            current = self.scene_data.take_at(ident, self.motion_view.scene_time, self.project)
+            if current is None:
+                return ''
+            take, frame = current
+            project, state = take.project, dict(start=take.start, fps=take.fps, person_id=ident)
+        else:
+            state = getattr(self, '_face_readout_state', None)
+            if state is None or getattr(self, '_face_readout_project', None) != self.project:
+                return ''
+        slot, sample, index = archive.resolve(project, frame, person=ident, state=state)
+        if slot < 0:
+            return ''
+        if sample < 0:
+            return 'Face: no detection yet'
+        from .face_emotion import readout
+        text = readout(archive.expressions[slot], sample, archive.channels)
+        return text if sample == index else f'held from {sample + 1} · ' + text
+
+    def update_face_readout(self, *_):
+        label = getattr(self, 'face_readout', None)
+        if label is None:
+            return
+        try:
+            text = self.face_readout_text()
+        except (ValueError, KeyError, IndexError, TypeError):
+            text = ''
+        label.show_text(text)
+        self.fit_face_readout()
+
+    def fit_face_readout(self):
+        """Share the header's free space: the readout first gets room for its label word, then the
+        Motion fps label keeps the width it needs and the readout takes the rest."""
+        label, fps = getattr(self, 'face_readout', None), getattr(self, 'viewport_fps_label', None)
+        if label is None or fps is None:
+            return
+        limit = QWIDGETSIZE_MAX
+        if label.full:
+            space = label.width() + (fps.width() if not fps.isHidden() else 0)
+            limit = max(0, min(fps.sizeHint().width(), space - label.wanted()))
+        fps.setMaximumWidth(limit)
 
     def set_current_neutral_face(self):
         if self.busy or self.contact_saving:
@@ -227,15 +324,25 @@ class FaceWorkspace:
             archive = self.face_playback_archive(root)
         except (OSError, ValueError, KeyError):
             root = None
-        self.update_neutral_face_controls(archive)
         visible_archive = archive if enabled else None
         key = (root, id(visible_archive)) if enabled and root is not None else None
+        if (refresh or key != getattr(self, '_face_overlay_key', None)
+                or getattr(self, '_face_readout_project', None) != self.project):
+            # Single-video timing for the readout, read here rather than on every frame and renewed
+            # whenever the overlay's own per-project manifests are.
+            self._face_readout_project, self._face_readout_state = self.project, None
+            if self.project is not None and not self.people_state:
+                try:
+                    self._face_readout_state = manifest(self.project)
+                except (OSError, ValueError):
+                    pass
         if refresh or key != getattr(self, '_face_overlay_key', None):
             self._face_overlay_key = key
             self.motion_view.face_archive = visible_archive
             self.motion_view.face_surfaces.clear()
             self.motion_view.face_manifests.clear()
             self.motion_view.update()
+        self.update_neutral_face_controls(archive)
 
     def restore_track_face(self, enabled):
         with QSignalBlocker(self.track_face):

@@ -257,6 +257,12 @@ def build_workspace(w):
     w.viewport_fps_label.hide()
     motion_header.insertWidget(1, w.viewport_fps_label, 1)
     motion_header.setStretch(2, 0)
+    # Expression readout of the selected person, in the free space left of the overlay toggles so that
+    # showing it moves none of them; right-aligned, elided when narrow and without a minimum width.
+    from .face_ui import FaceReadout
+    w.face_readout=FaceReadout()
+    motion_header.addWidget(w.face_readout,1)
+    w.face_readout.resized.connect(w.fit_face_readout)
     w.bone_overlay=QCheckBox('Bone Overlay')
     w.bone_overlay.setChecked(True)
     w.bone_overlay.setToolTip(tooltip_text('Show the skeleton used for FBX export over the motion mesh. Display only.'))
@@ -273,6 +279,7 @@ def build_workspace(w):
     w.face_overlay.setToolTip(tooltip_text('Show tracked facial landmarks on the motion mesh. Display only.'))
     w.face_overlay.toggled.connect(w.render_changed)
     motion_header.addWidget(w.face_overlay)
+    w.face_overlay.toggled.connect(w.update_face_readout)
     w.view_choice = QComboBox()
     w.view_choice.setToolTip(tooltip_text('Choose a viewing direction. This changes the camera, not the motion.'))
     w.view_choice.addItems(["Perspective", "Front", "Back", "Right", "Left", "Top", "Bottom", "Camera Preview"])

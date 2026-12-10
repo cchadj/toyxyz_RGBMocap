@@ -3,7 +3,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QWidget
 
 
 class FaceExportControls(QWidget):
-    def __init__(self, parent=None, shape_keys=False):
+    def __init__(self, parent=None, shape_keys=False, emotion=False):
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -27,15 +27,38 @@ class FaceExportControls(QWidget):
         self.smooth.hide()
         self.checkbox.toggled.connect(self.smooth.setVisible)
         layout.addWidget(self.smooth)
+        # Source export only: rule-of-thumb emotion columns in the TXT file, off unless asked for.
+        self.emotion = None
+        if emotion:
+            self.emotion = QCheckBox('Emotion labels')
+            self.emotion.setToolTip('Add emotion and emotion_score columns to the TXT file: a rough rule-of-thumb '
+                                    'label (neutral, happy, surprised, sad, angry or disgusted) of the visible '
+                                    'expression from the exported channels. Not a measurement of what the '
+                                    'person feels. Not remembered.')
+            self.emotion.hide()
+            self.checkbox.toggled.connect(self.update_emotion)
+            self.format.currentIndexChanged.connect(self.update_emotion)
+            layout.addWidget(self.emotion)
         layout.addStretch(1)
 
+    def update_emotion(self, *_):
+        self.emotion.setVisible(self.checkbox.isChecked() and self.format.currentData() == 'txt')
+
     def options(self):
-        return dict(export_face=self.checkbox.isChecked(), face_format=self.format.currentData(),
-                    smooth_face=self.smooth.isChecked())
+        options = dict(export_face=self.checkbox.isChecked(), face_format=self.format.currentData(),
+                       smooth_face=self.smooth.isChecked())
+        if (self.emotion is not None and self.emotion.isChecked() and options['export_face']
+                and options['face_format'] == 'txt'):
+            options['face_emotion'] = True
+        return options
 
     def controls(self):
         # Remembered by the export windows under the same names as options().
         return dict(export_face=self.checkbox, face_format=self.format, smooth_face=self.smooth)
+
+    def reset_controls(self):
+        # Reset by Defaults but never remembered, like the box option.
+        return {} if self.emotion is None else dict(face_emotion=self.emotion)
 
 
 class BoxExportControls(QWidget):
