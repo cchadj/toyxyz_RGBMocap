@@ -86,6 +86,22 @@ def save_options(root, options):
         atomic_json(root/'project.json', state)
 
 
+def view_names(info):
+    """Camera name of the prepared clip that face capture reads.
+
+    MAMMA scenes record the primary camera ID; other projects use the
+    original video's filename stem.
+    """
+    source = info.get('source')
+    if isinstance(source, dict):
+        if isinstance(source.get('id'), str) and source['id']:
+            return [source['id']]
+        source = source.get('path')
+    if isinstance(source, str) and source:
+        return [Path(source).stem]
+    return ['Camera 1']
+
+
 def capture_inputs(root):
     media = root/'input.mp4'
     info = manifest(root)
@@ -156,6 +172,10 @@ class FaceArchive:
                 self.valid, self.values, self.offsets = z['valid'], z['values'], z['offsets']
                 self.indices, self.weights = z['indices'], z['weights']
                 self.binding_type = str(z['binding_type'])
+                # Optional per-view landmark extents; older archives have none.
+                self.face_boxes = self.views = None
+                if 'face_boxes' in z.files and 'views' in z.files:
+                    self.face_boxes, self.views = z['face_boxes'], z['views'].tolist()
         except (BadZipFile, EOFError) as error:
             raise ValueError('Face tracking data is damaged. Run Track Face again.') from error
         n, frames = len(self.ids), int(self.info['frames'])
@@ -163,7 +183,12 @@ class FaceArchive:
                 or self.values.shape != (n, frames, len(self.channels))
                 or self.offsets.shape != (n, frames, len(POINTS), 2)
                 or self.indices.shape != (len(POINTS), 3) or self.weights.shape != self.indices.shape
-                or self.channels != CHANNELS):
+                or self.channels != CHANNELS
+                or (self.face_boxes is not None
+                    and (not isinstance(self.views, list) or not self.views
+                         or not all(isinstance(view, str) for view in self.views)
+                         or self.face_boxes.shape != (n, len(self.views), frames, 4)
+                         or self.face_boxes.dtype.kind != 'f'))):
             raise ValueError('Invalid face tracking data.')
         self.index = {person: slot for slot, person in enumerate(self.ids)}
         self.held = np.array([last_success(v) for v in self.valid])

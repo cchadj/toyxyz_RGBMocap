@@ -36,3 +36,36 @@ class FaceExportControls(QWidget):
     def controls(self):
         # Remembered by the export windows under the same names as options().
         return dict(export_face=self.checkbox, face_format=self.format, smooth_face=self.smooth)
+
+
+class BoxExportControls(QWidget):
+    """Source-export option for per-frame body and face bounding boxes."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.checkbox = QCheckBox('Export Boxes')
+        self.checkbox.setToolTip('Save per-frame body and face bounding boxes for each camera and person '
+                                 'beside the motion file, in original video pixels. Uses saved tracking, '
+                                 'masks and cameras; no detection is run.')
+        layout.addWidget(self.checkbox)
+        self.format = QComboBox()
+        self.format.addItem('JSON (.json)', 'json')
+        self.format.addItem('JSON + CSV', 'json_csv')
+        self.format.setAccessibleName('Bounding-box export format')
+        self.format.setToolTip('JSON includes the file header and camera sizes. CSV adds one row per box record.')
+        self.format.hide()
+        self.checkbox.toggled.connect(self.format.setVisible)
+        layout.addWidget(self.format)
+        layout.addStretch(1)
+
+    def options(self):
+        # Nothing is added to the export request unless box files were asked for.
+        if not self.checkbox.isChecked():
+            return {}
+        return dict(export_boxes=True, boxes_format=self.format.currentData())
+
+    def controls(self):
+        # Reset by Defaults; never remembered, so box files are written only when asked for in this window.
+        return dict(export_boxes=self.checkbox, boxes_format=self.format)

@@ -2458,7 +2458,10 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         urls = event.mimeData().urls()
         if urls and not self.busy:
             if self.model_choice.currentData()=='mamma':self.load_mamma_videos([Path(url.toLocalFile()) for url in urls])
-            else:self.load_video(Path(urls[0].toLocalFile()))
+            else:
+                self.load_video(Path(urls[0].toLocalFile()))
+                if len(urls)>1:
+                    self.status.setText('Opened the first dropped video only. To open several synchronized cameras, select MAMMA in AI Motion Model first.')
 
     def closeEvent(self, event):
         if getattr(self, '_preview_export', None) is not None:

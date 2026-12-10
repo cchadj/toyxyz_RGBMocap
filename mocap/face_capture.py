@@ -5,20 +5,26 @@ from contextlib import ExitStack
 from pathlib import Path
 from time import monotonic
 
-from .face_data import CAPTURE_OPTIONS, CHANNELS, FaceArchive, POINT_INDEX, POINTS, capture_inputs, face_options, fingerprint, saved_options, save_options, write
+from .face_data import CAPTURE_OPTIONS, CHANNELS, FaceArchive, POINT_INDEX, POINTS, capture_inputs, face_options, fingerprint, saved_options, save_options, view_names, write
 
 # Sensitive Detection: small or turned faces often score under MediaPipe's 0.5
 # default. Identity is still checked against the person's track.
 SENSITIVE = dict(min_face_detection_confidence=.1, min_face_presence_confidence=.1, min_tracking_confidence=.1)
 
 
-def crop(image, box, cv2, np):
-    if box is None:
-        return image, (0,0,image.shape[1],image.shape[0])
+def face_square(box, np):
+    """Square face search region (left, top, side) for a body box, same pixels."""
     x1,y1,x2,y2 = box
     height = y2-y1
     side = round(max(64, .44*height, min(.9*(x2-x1), .59*height)))
     left,top = np.rint(np.array(((x1+x2)/2,y1+.132*height))-side/2).astype(int)
+    return left, top, side
+
+
+def crop(image, box, cv2, np):
+    if box is None:
+        return image, (0,0,image.shape[1],image.shape[0])
+    left,top,side = face_square(box, np)
     h,w = image.shape[:2]
     a,b,c,d = max(0,left),max(0,top),min(w,left+side),min(h,top+side)
     if c<=a or d<=b:
@@ -175,6 +181,8 @@ def capture(project, requested, emit, *, options=None):
     geometry = np.zeros((len(actors),count,len(POINTS),3),np.float32)
     values = np.zeros((len(actors),count,52),np.float32)
     valid=np.zeros((len(actors),count),bool)
+    # Landmark extents of accepted detections, per view, in working pixels.
+    face_boxes=np.full((len(actors),1,count,4),np.nan,np.float32)
     channels=CHANNELS
     with ExitStack() as stack:
         predict = [stack.enter_context(task.FaceLandmarker.create_from_options(options)) for _ in actors]
@@ -222,6 +230,8 @@ def capture(project, requested, emit, *, options=None):
             rejected=duplicates(candidates,np)
             for slot in candidates.keys()-rejected:
                 valid[slot,frame]=True
+                points=candidates[slot][:468,:2]
+                face_boxes[slot,0,frame]=(*points.min(0),*points.max(0))
             if frame%15==0 or frame==count-1:
                 emit('progress',current=frame+1,total=count,message='Tracking faces')
     if chosen['jaw_from_lips']:
@@ -244,7 +254,8 @@ def capture(project, requested, emit, *, options=None):
         raise ValueError('The input or Person tracks changed during face capture.')
     write(project,identity=identity,ids=np.asarray(actors,dtype=np.int32),channels=np.asarray(channels),
           valid=valid,values=values,offsets=offsets,indices=indices,weights=weights,binding_type=binding,
-          capture_options=np.asarray([key for key in CAPTURE_OPTIONS if chosen[key]],dtype=str))
+          capture_options=np.asarray([key for key in CAPTURE_OPTIONS if chosen[key]],dtype=str),
+          face_boxes=face_boxes,views=np.asarray(view_names(info)))
     return len(wanted),False
 
 

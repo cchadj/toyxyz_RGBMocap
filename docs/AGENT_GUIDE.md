@@ -348,6 +348,43 @@ curves before passing it to the character worker. The character worker checks
 face data for every take, stages all FBXs with embedded faces beside their
 destinations, and restores existing outputs if publication fails.
 
+### Bounding-box export
+
+`mocap/box_export.py` is Qt-free and runs in the existing source and Blender
+export workers. `plan()` reads the same three request shapes as
+`face_export.plan()` (take rows, a combined `takes` request, the MAMMA scene
+spec) and keeps the face take order for `_boxes_NN` names. `publish()` runs
+after the motion export and reports every failure as `info`; a box problem never
+fails the export. Rows carry `export_boxes`/`boxes_format` only when the option
+is checked, so unchecked requests and outputs are unchanged. Character export
+has no box option.
+
+Sources: single-camera takes use `tracking.npz` (`observed` = `detected`,
+otherwise `interpolated`), confidence from the read-only `observations.sqlite`,
+GEM-X `gemx_face_boxes.npz`, and PromptHMR `initial_joints.npz` projected
+through `scene_camera.json`. MAMMA reads `inputs.json`, `camera-world.json`
+(Y-up via `mamma_body.WORLD_ROTATION`), landmarks and clean masks in the
+inference generation. The landmark raw ID to mask file ID link is verified per
+camera by landmark votes on up to 12 frames (`raw_id + 1` first); otherwise that
+camera uses projected boxes. Landmark arrays are memory-mapped when stored
+uncompressed, masks are read one at a time with `np.fromfile` and records stream
+to temporary files that are renamed without replacing existing files. No
+detection, video decoding or project writes. Projected joint boxes add 0.15 m
+around the head and wrists and 0.10 m around other joints, and require every
+joint in front of the camera.
+
+Detected face boxes come from `face_capture.npz` `face_boxes`/`views`, saved by
+new captures as landmark extents of accepted detections. They are optional
+archive members: older archives load unchanged, and `VERSION` and the capture
+fingerprint are unchanged. Estimated faces reuse `face_capture.face_square`, the
+Track Face crop geometry, on the body box or `face_tracks.project_boxes`. Boxes
+convert from working to original pixels per axis (padding for GEM-X) and use
+displayed orientation when rotation metadata transposed the working clip.
+`time_s` is on the original timeline; `time_offset` applies only when the
+manifest `source` is the substituted project media. Do not change inference,
+publication or correction modules for this feature. See
+[the user fields and limits](USER_GUIDE.md#bounding-box-export).
+
 ### PromptHMR setup and verification
 
 Follow [the detailed setup/workflow guide](models/PROMPTHMR.md). It is a

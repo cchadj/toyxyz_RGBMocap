@@ -349,6 +349,104 @@ animation and lists them in the log. Tracked weights take precedence over
 drivers on the matching shape keys in the exported copy. The imported
 character is unchanged.
 
+### Bounding-box export
+
+Turn on **Export Boxes** below **Export Face** in the export dialog and choose
+**JSON (.json)** or **JSON + CSV**. Each exported take gets a box file beside the
+motion export. This works for FBX, BVH and Blender exports, including one
+combined Blender file and MAMMA whole-scene export. Character export has no box
+option. The file is named `<motion file name>_boxes.json`, plus `_boxes.csv`
+for **JSON + CSV**. When several takes share one export file, the box files are
+numbered `_boxes_01`, `_boxes_02` and so on, in the same order as the face files.
+An existing file is never replaced; `_2`, `_3` and so on is added instead. A box
+export problem is reported in the log and does not stop the motion export.
+
+Box files are made from saved project data. No detection runs and no video is
+decoded. They describe the source take: an added reference pose, **Place at
+origin** and other export placement options do not change them.
+
+The JSON file has a header and a `records` list. Each record describes one
+person in one camera on one frame.
+
+| Field | Meaning |
+| --- | --- |
+| `frame` | Frame on the scene's prepared 30 fps timeline, the trimmed clip shared by all people. For a single-person project, the frame in its clip. |
+| `take_frame` | Zero-based frame in the exported take. |
+| `source_frame` | Nearest frame in that camera's original video, from `time_s` and the original frame rate. Empty when the rate is unknown. |
+| `time_s` | Seconds on the original video's timeline. |
+| `camera` | Original video file name without the extension. For MAMMA, the camera name, which is the same. |
+| `person_id` | The person number used for skeleton and face exports; 1 for single-person projects. |
+| `body_box` | `[x_min, y_min, x_max, y_max]` of the body. |
+| `source` | How the body box was made: `detected`, `interpolated`, `mask` or `projected`. |
+| `confidence` | Person-tracker score for `detected` boxes. For MAMMA, the mean landmark visibility (0 to 1) of that person in that camera and frame. Empty when not available. |
+| `face_box`, `face_source` | Face box and how it was made: `detected` or `projected`. Both are empty when no face box is available. |
+
+The header contains `format` (`rgbmocap_boxes`), `version` (1), `person_id`,
+`person_name`, `model`, `box_format` (`xyxy_original_pixels`) and `missing`
+(`omitted`). `timeline` gives `fps`, `trim_start_s` and `trim_end_s` of the
+scene clip, its `frames`, and the take's `take_first_frame` and
+`take_end_frame` (exclusive) on that timeline. `cameras` lists each camera's
+`name`, `original_width`, `original_height`, `original_fps`,
+`working_width`, `working_height` and `rotated`. The CSV has one row per
+record. Its columns are `frame`, `take_frame`, `source_frame`, `time_s`,
+`camera`, `person_id`, `body_x_min` to `body_y_max`, `source`,
+`confidence`, `face_x_min` to `face_y_max` and `face_source`. Empty values
+are blank.
+
+Body box sources:
+
+- `detected`: the saved person-tracking box on a frame where the person was
+  observed. ExMR, FlowHMR, GVHMR and older single-person projects use their
+  saved person tracking; GEM-X uses its saved primary-person boxes.
+- `interpolated`: a frame inside the take where tracking did not observe the
+  person. The box is the interpolated box that reconstruction used.
+- `mask`: MAMMA only. The tight box around the person's saved segmentation mask
+  in that camera.
+- `projected`: the saved 3D body joints projected through the saved camera,
+  with 0.15 m added around the head and wrists and 0.10 m around the other
+  joints to cover the body. PromptHMR uses this for every frame. MAMMA uses it
+  when a camera has no usable mask on a frame where the person's landmarks are
+  visible in that camera.
+
+Face box sources:
+
+- `detected`: the extent of the face landmarks that **Track Face** found on
+  that frame. Only face tracking run with this version or later saves these
+  boxes; run **Track Face** again on older projects to get them. Detected faces
+  are available only for the camera that **Track Face** analyses: the video of
+  a single-camera project, or the first MAMMA camera.
+- `projected`: an estimated face region, the square area that **Track Face**
+  searches around the head. It is larger than the face. MAMMA and PromptHMR
+  place it at the projected head joint; the other models derive it from the
+  body box.
+
+A person who is not visible in a camera on a frame has no record for that
+camera and frame. For single-camera models, visible means that a saved box
+exists for that take frame. For MAMMA, it means a non-empty mask, or for a
+projected box, a landmark visibility above 0.01 in that camera. Face boxes are
+only given on frames that have a body record.
+
+Boxes use original video pixels with the origin at the top-left corner, x to the
+right and y down. Each axis is scaled by the ratio of the original to the
+working-clip size, clipped to the frame and rounded to two decimals. Mask boxes
+end at the pixel edge after the last mask pixel. GEM-X working clips are padded
+rather than scaled, so their pixels are used directly. When the video carries
+rotation metadata, for example a portrait phone video, `rotated` is `true`.
+Boxes, `original_width` and `original_height` then use the displayed (rotated)
+orientation.
+
+Limitations:
+
+- Boxes come from saved tracking, masks and projection. Projected boxes follow
+  the reconstructed pose and camera and can be loose or offset.
+- MAMMA masks can be missing, for example in a copied project. Projected boxes
+  are used instead. The link between a reconstructed MAMMA person and their mask
+  files is checked in each camera against the saved landmarks. When it cannot
+  be confirmed, that camera uses projected boxes. A camera without saved
+  landmarks has no records.
+- `source_frame` is the nearest frame by time. For variable-frame-rate videos it
+  can differ from the frame number another decoder reports.
+
 ### Face streaming to MetaHuman
 
 Saved Track Face data can accompany each checked Unreal Live Link person. Enable **Face** on that source row in the separately installed RGB MoCap Connect plugin. No capture is started by streaming. Missing detections hold the last expression; missing face data do not block body motion. See [face streaming setup and limitations](UNREAL_LIVE_LINK.md#optional-metahuman-face-streaming).

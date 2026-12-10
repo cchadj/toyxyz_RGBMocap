@@ -193,6 +193,13 @@ every clip fits memory; the full 60-second limit has not been validated.
 jitter in the corrected export skeleton. Turn it on under **Motion Correction**
 and click **Apply Correction** to use it with a saved take.
 
+**Export Boxes** in the export dialog adds a box file for each exported take,
+with records for every camera in which the person is visible. Body boxes are the
+tight boxes of the saved person masks, or projected boxes from the saved body
+and calibrated camera when a mask is missing. Face boxes from **Track Face**
+exist only for the first camera; other cameras get an estimated region at the
+projected head. See [Bounding-box export](USER_GUIDE.md#bounding-box-export).
+
 Existing results can restore camera thumbnails and switching from the videos
 prepared for the saved take. If you move or lose the original files, you can
 still review the saved range for each available view. A camera with no video
@@ -402,6 +409,12 @@ Keep the whole project folder together. MAMMA data lives under
 cameras, raw fitted parameters) and `mamma/results/<generation>/` (native
 people/takes, contacts, previews and exports). Deleting these folders removes
 saved reconstruction work, not just disposable thumbnails.
+
+Per-camera box export reads the masks and landmarks in the inference
+generation and never writes there. Without the masks it uses projected boxes;
+a camera without saved landmarks has no box records. The link between a
+reconstructed person and their mask files is checked against the landmarks in
+each camera; it has not been validated on real recordings.
 
 Prepared MAMMA people can also be used as character-retargeting sources. The
 retargeter reads the actor's project-private body, not the ordinary SMPL-X body

@@ -83,6 +83,9 @@ def export_row(project, kind, source, target, name, options, *, people_root=None
     row.update(rig_name=name, prepend_tpose=options.get('prepend_tpose', False),
                export_face=options.get('export_face', False), face_format=options.get('face_format', 'txt'),
                smooth_face=options.get('smooth_face', False), bvh_profile=options.get('bvh_profile', 'generic'))
+    # Box files are written only on request; unchecked exports keep their request rows unchanged.
+    if options.get('export_boxes'):
+        row.update(export_boxes=True, boxes_format=options.get('boxes_format', 'json'))
     fmt = options.get('format', 'fbx')
     if fmt == 'fbx':
         if options.get('fbx_compatibility', False):
