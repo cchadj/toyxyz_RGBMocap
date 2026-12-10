@@ -49,6 +49,9 @@ def option_parsers(commands, models, take_flags):
             item.add_argument('--person', type=int, action='append')
             for option in ('--sensitive-detection', '--jaw-from-lips', '--steady-blinks'):
                 item.add_argument(option, action=BooleanOptionalAction)
+            item.add_argument('--all-cameras', action=BooleanOptionalAction,
+                              help='MAMMA with two or more cameras: track faces in every camera and combine them. '
+                                   'Omit to keep the saved choice (on for a project without face tracking).')
         elif action in ('neutral', 'reset-neutral'):
             item.add_argument('--person', type=int, default=1)
             if action == 'neutral':

@@ -127,7 +127,25 @@ def capture_inputs(root):
     return media, info, tracks
 
 
-def fingerprint(root, media, info, tracks, *, options=None):
+def capture_views(root, info, tracks):
+    """Camera views when the project asks for all cameras, else (None, reason).
+
+    Only ``face_cameras.json`` decides; absent or false keeps one camera.
+    Every person must be located by saved joints for multi-camera capture.
+    """
+    from .face_cameras import all_cameras
+    if not all_cameras(root):
+        return None, ''
+    if not tracks or not all(isinstance(source, tuple) for source in tracks.values()):
+        return None, 'some people have no saved 3D joints to locate their faces'
+    from .face_tracks import camera_views
+    return camera_views(root, info)
+
+
+RESOLVE = object()
+
+
+def fingerprint(root, media, info, tracks, *, options=None, views=RESOLVE):
     files = sorted((key, str(path.relative_to(root)), file_stat(path))
                    for key,path in tracks.items() if isinstance(path, Path))
     data = [VERSION, file_stat(media), info['frames'], info['fps'], info['start'], files]
@@ -139,6 +157,13 @@ def fingerprint(root, media, info, tracks, *, options=None):
     capture = [key for key in CAPTURE_OPTIONS if options[key]]
     if capture:
         data.append({'options': capture})
+    if views is RESOLVE:
+        views, _ = capture_views(root, info, tracks)
+    if views:
+        # Only multi-camera captures add this entry; single-camera identities
+        # keep their form for the same options.
+        from .face_tracks import views_identity
+        data.append(views_identity(views))
     return json.dumps(data)
 
 
@@ -176,6 +201,17 @@ class FaceArchive:
                 self.face_boxes = self.views = None
                 if 'face_boxes' in z.files and 'views' in z.files:
                     self.face_boxes, self.views = z['face_boxes'], z['views'].tolist()
+                # Optional multi-camera members: per-view validity, normalised
+                # expression weights and short fusion/occlusion descriptions.
+                self.view_valid = self.view_weights = self.fusion = self.occlusion = None
+                if 'view_valid' in z.files or 'view_weights' in z.files:
+                    if 'view_valid' not in z.files or 'view_weights' not in z.files:
+                        raise ValueError('Invalid face tracking data.')
+                    self.view_valid, self.view_weights = z['view_valid'], z['view_weights']
+                if 'fusion' in z.files:
+                    self.fusion = str(z['fusion'])
+                if 'occlusion' in z.files:
+                    self.occlusion = z['occlusion'].tolist()
         except (BadZipFile, EOFError) as error:
             raise ValueError('Face tracking data is damaged. Run Track Face again.') from error
         n, frames = len(self.ids), int(self.info['frames'])
@@ -188,7 +224,15 @@ class FaceArchive:
                     and (not isinstance(self.views, list) or not self.views
                          or not all(isinstance(view, str) for view in self.views)
                          or self.face_boxes.shape != (n, len(self.views), frames, 4)
-                         or self.face_boxes.dtype.kind != 'f'))):
+                         or self.face_boxes.dtype.kind != 'f'))
+                or (self.view_valid is not None
+                    and (self.face_boxes is None
+                         or self.view_valid.shape != (n, len(self.views), frames)
+                         or self.view_valid.dtype != bool
+                         or self.view_weights.shape != self.view_valid.shape
+                         or self.view_weights.dtype.kind != 'f'
+                         or (self.occlusion is not None and (not isinstance(self.occlusion, list)
+                                                             or len(self.occlusion) != len(self.views)))))):
             raise ValueError('Invalid face tracking data.')
         self.index = {person: slot for slot, person in enumerate(self.ids)}
         self.held = np.array([last_success(v) for v in self.valid])

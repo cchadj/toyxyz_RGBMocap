@@ -273,6 +273,7 @@ that leaves them off keeps its saved face tracking.
 | **Sensitive Detection** | Accepts faces that MediaPipe finds with low confidence. Each face must still belong to the person track. Tracks faces again. |
 | **Jaw from Lips** | Opens the jaw by the inner-lip gap when the tracked jaw stays near closed. Tracks faces again. |
 | **Steady Blinks** | Smoothed curves blink both eyes together, by the less closed eye above its resting level over the surrounding second. A lowered gaze no longer reads as half-closed eyes. Raw face exports keep the tracked values. |
+| **Use all cameras** | MAMMA with two or more cameras only. Tracks each face in every camera and combines the expressions frame by frame. On for a new capture; see [Use all cameras](#use-all-cameras-mamma). Tracks faces again. |
 
 A project shows the options its saved face tracking used. Changing a capture
 option retracks the checked people and any people already in the saved face
@@ -280,6 +281,7 @@ results. Failed or cancelled tracking keeps the previous capture.
 
 For a People scene, check the people to track. MAMMA and PromptHMR use the
 saved actor motion and camera to locate each face in the primary camera.
+With **Use all cameras**, MAMMA uses every camera.
 The landmarks follow the visible source mesh for each person, including
 SMPL-X, SMPL-H and SOMA.
 Use **Face Overlay** next to **Bone Overlay** in the 3D Viewport header to
@@ -292,6 +294,80 @@ and lip landmarks respond faster than the quieter facial regions.
 Original capture data remain unchanged; existing projects need no new capture. Before the first successful detection, the overlay
 is empty. Distant, heavily turned
 or obscured faces can lead to longer held intervals.
+
+#### Use all cameras (MAMMA)
+
+**Use all cameras** appears with the Track Face options for a MAMMA project with
+two or more cameras whose saved calibration and prepared camera videos are
+available. When it is on, each checked person's face is tracked in every
+camera and the expressions are combined frame by frame. When it is off, only
+the first camera is used, as before. A new MAMMA reconstruction has it on. A
+project that already has face tracking data shows it off, and its data stay
+valid. The choice is saved in the project as `face_cameras.json` and is
+included in **Save Project As**. It is a project setting: **Default Settings**
+does not save it, and opening a project does not change it. In the command
+line, use `face track --all-cameras` or `--no-all-cameras`.
+
+Changing the option makes the saved face tracking data out of date: the
+overlay, Unreal face streaming and face export stop using them until **Track
+Face** runs again. If **Track Face** is on and no other job is running, changing
+the option starts face tracking. **Sensitive Detection** and **Jaw from Lips**
+apply to every camera; **Steady Blinks** applies to the combined curves.
+
+On each frame, every camera's view of a face is scored from four parts:
+
+- **Facing**: the angle between the fitted head's forward direction and the
+  direction to the camera. Up to 30° gives full weight; the weight falls
+  smoothly to zero at 85°, so profile views and views of the back of the head
+  are rejected.
+- **Size**: the width of the detected face in the camera's prepared video.
+  Faces 24 pixels wide or less are rejected; 96 pixels or more give full
+  weight.
+- **Agreement**: the distance between the detected nose and the nose position
+  expected from the fitted head, measured in face widths. A detection far from
+  the expected place gets little or no weight. The existing checks that a face
+  belongs to the person and is not claimed by two people still apply.
+- **Occlusion**: the share of the detected face covered by other people's
+  saved masks in that camera, meaning that they are in front of the face. More
+  than half covered rejects the view. Without saved masks, or when a person's
+  masks cannot be matched, occlusion is not scored and the Console says so.
+
+A camera is used on a frame only when it detected the face there and its score
+is above zero. Camera weights are smoothed over about ±0.2 seconds, so a camera
+fades in and out over several frames instead of switching on single frames. A
+camera is added when its smoothed score reaches half of the best camera's on
+that frame and is dropped when it falls below a quarter. If none of the
+cameras in use detects the face on a frame, any other camera that does is
+used. An expression is held only when no camera detects the face.
+
+Channels for one side of the face (names ending in `Left` or `Right`) favor
+cameras that see that side. `jawLeft`, `jawRight`, `mouthLeft` and `mouthRight`
+describe movements of the jaw and mouth as a whole and are combined like the
+central channels. Gaze channels (`eyeLook…`) are relative to the head, so they
+are averaged without conversion, with extra weight on the most frontal camera.
+`tongueOut` stays zero. The overlay shows the combined landmark movement of
+the cameras in use. Smoothing, **Set Neutral**, streaming and export work as
+for one camera.
+
+Face tracking takes about N times as long as with one camera for N cameras.
+The cameras are processed one after another with one video open at a time.
+The results of every camera are kept until they are combined, about 3 MB per
+camera and person for a 60-second clip.
+
+Limitations:
+
+- Not yet validated on real multi-camera recordings.
+- Scoring depends on the saved camera calibration and the fitted head pose. A
+  poor camera estimate or head fit can favor the wrong camera.
+- Occlusion needs the saved person masks of the reconstruction.
+- Side weighting assumes that MediaPipe's `…Left` channels describe the
+  person's own left side, as in ARKit. This has not been checked on footage.
+  You can check it yourself: record a short clip in which you close only your
+  left eye, track it with one camera and see whether `eyeBlinkLeft` rises.
+- Expression strength can differ between cameras, so combined values can
+  shift slightly while a camera fades in or out.
+- Existing single-camera face data stay as they are until **Track Face** runs
+  with the option on.
 
 Turn on **Export Face** in the export dialog and choose a face format. Each
 exported take with saved face tracking gets a face file beside the motion
@@ -308,6 +384,10 @@ outputs from the same capture. The setting affects the exported expressions.
 | `source_frame`, `source_seconds` | Zero-based frame in the prepared capture clip and time in the source video. |
 | `state`, `last_detected_source_frame` | `tracked`, `held`, `missing` or `reference`, plus the source frame that supplied the expression. |
 | ARKit channel names | Expression weights from 0 to 1. `tongueOut` is unsupported and uses zero where an expression is present. Missing values are blank. |
+| `cameras`, `camera_weights` | Only for **Use all cameras** captures, after the channels: the cameras that supplied the row's expression and their weights, separated by `;`, for example `A001;C001` and `0.6200;0.3800`. Blank on `missing` and `reference` rows; `held` rows show the cameras of the held frame. A comment line `# cameras=[...]` lists every camera. |
+
+Captures from one camera write the same TXT as before. The Live Link Face CSV
+is the same for one or several cameras.
 
 Choose **Unreal Live Link Face (.csv)** to save an iOS ARKit-style recording.
 
@@ -360,6 +440,10 @@ for **JSON + CSV**. When several takes share one export file, the box files are
 numbered `_boxes_01`, `_boxes_02` and so on, in the same order as the face files.
 An existing file is never replaced; `_2`, `_3` and so on is added instead. A box
 export problem is reported in the log and does not stop the motion export.
+**Export Boxes** is not remembered: it starts off each time the export dialog
+opens, and **Defaults** turns it off. In the command line, add
+`--boxes json` or `--boxes json_csv` to `export`. ViDiHand2 first-person takes
+have no person boxes; their box export is skipped with a message.
 
 Box files are made from saved project data. No detection runs and no video is
 decoded. They describe the source take: an added reference pose, **Place at
@@ -413,8 +497,9 @@ Face box sources:
 - `detected`: the extent of the face landmarks that **Track Face** found on
   that frame. Only face tracking run with this version or later saves these
   boxes; run **Track Face** again on older projects to get them. Detected faces
-  are available only for the camera that **Track Face** analyses: the video of
-  a single-camera project, or the first MAMMA camera.
+  are available for the cameras that **Track Face** analyses: the video of a
+  single-camera project, the first MAMMA camera, or, with **Use all cameras**,
+  every MAMMA camera on the frames where its detection was used.
 - `projected`: an estimated face region, the square area that **Track Face**
   searches around the head. It is larger than the face. MAMMA and PromptHMR
   place it at the projected head joint; the other models derive it from the

@@ -706,6 +706,7 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         face_controls_enabled = not self.busy and not self.contact_saving
         self.track_face.setEnabled(face_controls_enabled)
         self.face_options_panel.setEnabled(face_controls_enabled)
+        self.face_all_cameras.setVisible(self.face_cameras_shown())
         cache = getattr(self, '_face_playback', None)
         self.update_neutral_face_controls(cache.archive if cache else None)
         if getattr(self,'_readiness_depth',0):

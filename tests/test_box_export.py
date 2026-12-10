@@ -649,5 +649,89 @@ class WorkerTests(Workspace):
         self.assertTrue(any('Box export skipped' in values.get('message', '') for _, values in events))
 
 
+
+class UnsupportedTakeTests(Workspace):
+    def test_first_person_takes_are_skipped_with_a_message(self):
+        project = self.tmp/'vidi'
+        project.mkdir()
+        (project/'input.mp4').write_bytes(b'video')
+        dump(project/'project.json', dict(start=0., end=.1, fps=30, frames=3, width=64, height=48,
+                                          source=dict(path='C:/v/wearer.mp4'), pipeline=dict(model='vidihand2')))
+        target = self.tmp/'out.fbx'
+        target.write_text('fbx', encoding='utf-8')
+        events = []
+        publish([(dict(project=str(project), target=str(target), rig_name='Wearer'), '_boxes')],
+                lambda kind, **values: events.append((kind, values)))
+        self.assertEqual(len(events), 1)
+        kind, values = events[0]
+        self.assertEqual(kind, 'info')
+        self.assertTrue(values['message'].startswith('Box export skipped: ViDiHand2'))
+        self.assertEqual(values['box_error'], values['message'])
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ['out.fbx', 'vidi'])
+
+    def test_outputs_and_failures_are_reported_for_the_cli(self):
+        project = LegacyAndGemxTests.legacy(self)
+        target = self.tmp/'Motion.bvh'
+        target.write_text('bvh', encoding='utf-8')
+        events = []
+        publish([(dict(project=str(project), target=str(target), boxes_format='json_csv'), '_boxes'),
+                 (dict(project=str(project), target=str(self.tmp/'absent.bvh'), rig_name='Q'), '_boxes')],
+                lambda kind, **values: events.append(values))
+        outputs = [path for values in events for path in values.get('box_outputs', ())]
+        self.assertEqual([Path(path).name for path in outputs], ['Motion_boxes.json', 'Motion_boxes.csv'])
+        errors = [values['box_error'] for values in events if 'box_error' in values]
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(errors[0].startswith('Box export for Q: the exported motion file is missing'))
+
+
+class CliBoxTests(Workspace):
+    def run_export(self, extra, events):
+        from types import SimpleNamespace
+        from unittest import mock
+        from mocap import cli_workflows
+        from mocap.cli import parser
+        root = self.tmp/'project'
+        root.mkdir()
+        take = root/'take'
+        args = parser().parse_args(['export', str(take), '--output', str(self.tmp/'out'/'Motion.fbx'), *extra])
+        requests = []
+
+        def worker(stage, arguments, env, report):
+            requests.append((stage, json.loads(Path(arguments[arguments.index('--output') + 1]).read_text(encoding='utf-8'))))
+            return events
+        with mock.patch.object(cli_workflows, 'select_takes', return_value=(root, None, [('take', take, dict(id=1, name='Ana'))])),                 mock.patch.object(cli_workflows, 'selected_kind', return_value='initial'),                 mock.patch.object(cli_workflows, 'selected_export', return_value=take/'initial.fbx'),                 mock.patch.object(cli_workflows, 'environment', return_value={}),                 mock.patch.object(cli_workflows, 'run_worker', side_effect=worker):
+            result = cli_workflows.export(args, lambda line: None)
+        return result, requests
+
+    def test_parser(self):
+        from mocap.cli import parser
+        base = ['export', 'project', '--output', 'motion.fbx']
+        self.assertIsNone(parser().parse_args(base).boxes)
+        self.assertEqual(parser().parse_args(base + ['--boxes', 'json_csv']).boxes, 'json_csv')
+
+    def test_export_requests_and_reports_boxes(self):
+        written = str(self.tmp/'out'/'Motion_boxes.json')
+        result, requests = self.run_export(['--boxes', 'json'], [dict(type='info', box_outputs=[written])])
+        (stage, rows), = requests
+        self.assertEqual(stage, 'save_fbx')
+        self.assertEqual((rows[0]['export_boxes'], rows[0]['boxes_format']), (True, 'json'))
+        self.assertEqual(result['box_outputs'], [written])
+        self.assertNotIn('failed', result)
+
+    def test_export_without_boxes_is_unchanged(self):
+        result, requests = self.run_export([], [])
+        self.assertFalse({'export_boxes', 'boxes_format'} & set(requests[0][1][0]))
+        self.assertNotIn('box_outputs', result)
+
+    def test_box_failure_is_reported(self):
+        result, _ = self.run_export(['--boxes', 'json_csv'], [dict(type='info', box_error='Box export skipped: x')])
+        self.assertEqual((result['failed'], result['box_errors'], result['box_outputs']),
+                         (True, ['Box export skipped: x'], []))
+
+    def test_missing_box_files_are_reported(self):
+        result, _ = self.run_export(['--boxes', 'json'], [])
+        self.assertEqual((result['failed'], result['box_errors']), (True, ['Box export did not publish any files.']))
+
+
 if __name__ == '__main__':
     unittest.main()

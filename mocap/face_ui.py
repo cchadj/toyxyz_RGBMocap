@@ -27,7 +27,87 @@ class FaceWorkspace:
             for person in selected:
                 arguments += ['--person',str(person['id'])]
         arguments += ['--face-options',json.dumps(self.selected_face_options())]
+        self.persist_face_cameras(root)
         return 'face_track',arguments
+
+    def face_camera_views(self, root):
+        """Whether the face project resolves two or more MAMMA camera views.
+
+        Reads only small JSON files and checks that the videos exist; cached
+        per project manifest so readiness updates do not repeat the reads.
+        """
+        if root is None:
+            return False
+        try:
+            stamp = (root/'project.json').stat()
+        except OSError:
+            return False
+        key = (root, stamp.st_size, stamp.st_mtime_ns)
+        cached = getattr(self, '_face_views_cache', None)
+        if cached is None or cached[0] != key:
+            from .face_tracks import camera_views
+            try:
+                views, _ = camera_views(root, manifest(root))
+            except (OSError, ValueError, KeyError, TypeError):
+                views = None
+            self._face_views_cache = (key, len(views) if views else 0)
+        return self._face_views_cache[1] >= 2
+
+    def sync_face_cameras(self, force=False):
+        """Show Use all cameras for a multi-camera MAMMA face project and restore it.
+
+        Restoring blocks the signal, so opening a project starts no job and
+        writes nothing.
+        """
+        if not hasattr(self, 'face_all_cameras'):
+            return
+        try:
+            root = self.face_project()
+        except (OSError, ValueError, KeyError):
+            root = None
+        available = self.face_camera_views(root)
+        if (force or root != getattr(self, '_face_cameras_root', None)
+                or available != getattr(self, '_face_cameras_available', False)):
+            from .face_cameras import effective
+            with QSignalBlocker(self.face_all_cameras):
+                self.face_all_cameras.setChecked(bool(available and effective(root, available)))
+        self._face_cameras_root, self._face_cameras_available = root, available
+        self.face_all_cameras.setVisible(available)
+
+    def face_cameras_shown(self):
+        """Visibility from the last sync only; readiness checks read nothing else."""
+        root = getattr(self, '_face_cameras_root', None)
+        if root is None or not getattr(self, '_face_cameras_available', False):
+            return False
+        try:
+            return root == self.face_project()
+        except (OSError, ValueError, KeyError):
+            return False
+
+    def persist_face_cameras(self, root):
+        """Save the displayed camera choice before a face job needs it."""
+        self.sync_face_cameras()
+        if root is None or root != self._face_cameras_root or not self._face_cameras_available:
+            return
+        from .face_cameras import save, saved
+        chosen = self.face_all_cameras.isChecked()
+        if saved(root) != chosen:
+            save(root, chosen)
+
+    def face_all_cameras_toggled(self, enabled):
+        try:
+            root = self.face_project()
+            if root is None or root != getattr(self, '_face_cameras_root', None) or not self._face_cameras_available:
+                return
+            from .face_cameras import save
+            save(root, enabled)
+        except (OSError, ValueError, KeyError) as error:
+            with QSignalBlocker(self.face_all_cameras):
+                self.face_all_cameras.setChecked(not enabled)
+            self.status.setText('Cannot save the face camera option: '+str(error))
+            return
+        self.update_face_overlay(refresh=True)
+        self.face_options_toggled()
 
     def selected_face_options(self):
         return {key: getattr(self, name).isChecked() for key, name in FACE_OPTION_BOXES}
@@ -138,6 +218,7 @@ class FaceWorkspace:
             self.status.setText('Cannot reset neutral face: ' + str(error))
 
     def update_face_overlay(self, refresh=False):
+        self.sync_face_cameras()
         enabled = self.track_face.isChecked()
         archive = None
         try:
@@ -160,6 +241,7 @@ class FaceWorkspace:
         with QSignalBlocker(self.track_face):
             self.track_face.setChecked(enabled is True)
         self.restore_face_options(self.saved_face_options())
+        self.sync_face_cameras(force=True)
         self.update_face_overlay()
 
     def saved_face_options(self):

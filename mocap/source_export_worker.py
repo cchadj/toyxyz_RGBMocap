@@ -12,7 +12,7 @@ def main(emit):
     try:
         sidecars=plan(args.output,stage)
         try:boxes=box_export.plan(args.output,stage)
-        except Exception as error:boxes=[];emit('info',message=f'Box export skipped: {error}')
+        except Exception as error:boxes=[];emit('info',message=f'Box export skipped: {error}',box_error=f'Box export skipped: {error}')
         if stage=='save_fbx':
             from .fbx_export import run
         else:

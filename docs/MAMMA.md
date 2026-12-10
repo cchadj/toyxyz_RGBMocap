@@ -193,12 +193,29 @@ every clip fits memory; the full 60-second limit has not been validated.
 jitter in the corrected export skeleton. Turn it on under **Motion Correction**
 and click **Apply Correction** to use it with a saved take.
 
+**Track Face** uses the first camera unless **Use all cameras**, shown with
+the Track Face options, is on. The option is on for a new reconstruction and
+off for projects that already have face tracking data. With it, each checked
+person's face is tracked in every camera and the expressions are combined
+frame by frame. Each camera is weighted by how directly the fitted head faces
+it, the size of the detected face, how well the detection matches the expected
+nose position and, when saved masks are available, how much of the face other
+people cover. Side-specific channels favor the camera on that side of the face.
+An expression is held only when no camera detects the face. Expect about N
+times the single-camera face tracking time for N cameras; cameras are processed
+one at a time. Face tracking reads the prepared videos, calibration, landmarks
+and masks in the inference generation and writes only `face_capture.npz` and
+`face_cameras.json` in the results generation. It has not been validated on
+real multi-camera recordings and depends on the calibration, the fitted head
+pose and the saved masks. See [Use all cameras](USER_GUIDE.md#use-all-cameras-mamma).
+
 **Export Boxes** in the export dialog adds a box file for each exported take,
 with records for every camera in which the person is visible. Body boxes are the
 tight boxes of the saved person masks, or projected boxes from the saved body
 and calibrated camera when a mask is missing. Face boxes from **Track Face**
-exist only for the first camera; other cameras get an estimated region at the
-projected head. See [Bounding-box export](USER_GUIDE.md#bounding-box-export).
+exist for the first camera, or with **Use all cameras** for every camera on
+the frames where its detection was used; other cameras and frames get an
+estimated region at the projected head. See [Bounding-box export](USER_GUIDE.md#bounding-box-export).
 
 Existing results can restore camera thumbnails and switching from the videos
 prepared for the saved take. If you move or lose the original files, you can
@@ -410,8 +427,8 @@ cameras, raw fitted parameters) and `mamma/results/<generation>/` (native
 people/takes, contacts, previews and exports). Deleting these folders removes
 saved reconstruction work, not just disposable thumbnails.
 
-Per-camera box export reads the masks and landmarks in the inference
-generation and never writes there. Without the masks it uses projected boxes;
+Per-camera box export and multi-camera face tracking read the masks and
+landmarks in the inference generation and never write there. Without the masks it uses projected boxes;
 a camera without saved landmarks has no box records. The link between a
 reconstructed person and their mask files is checked against the landmarks in
 each camera; it has not been validated on real recordings.

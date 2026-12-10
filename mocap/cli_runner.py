@@ -13,6 +13,8 @@ from .queue_groups import BATCH_STAGES, argument, remove_request, write_request
 
 EVENT_PREFIX = '@@MOCAP@@'
 RETAINED_EVENTS = {'prepared', 'people_found', 'person_prepared', 'gemx_ready', 'mamma_ready', 'prompthmr_ready'}
+# Info events that report face and bounding-box sidecar files or their failures.
+SIDECAR_KEYS = ('face_output', 'face_error', 'box_outputs', 'box_error')
 
 
 class WorkerError(RuntimeError):
@@ -96,7 +98,7 @@ def run_process(command, stage, env, report, resource_safety):
                     report(line)
                     continue
                 kind = event.get('type')
-                if kind in RETAINED_EVENTS or kind == 'info' and ('face_output' in event or 'face_error' in event):
+                if kind in RETAINED_EVENTS or kind == 'info' and any(key in event for key in SIDECAR_KEYS):
                     events.append(event)
                 if kind in {'failed', 'blocked'}:
                     failure = event.get('message') or kind

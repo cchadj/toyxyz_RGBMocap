@@ -318,7 +318,8 @@ Per-person validity determines a deterministic
 last-observation hold on the viewport and in exports, including backward seeks.
 Keep capture off the GUI thread and never feed it into body inference or contact
 correction. MAMMA and PromptHMR locate faces in the primary camera with saved
-initial joints and the take camera. The viewport binds expression contours to
+initial joints and the take camera; MAMMA can also use every calibrated camera
+(see [Multi-camera face fusion](#multi-camera-face-fusion)). The viewport binds expression contours to
 the installed mesh surface in the same per-take transform. GEM-X retains its primary person boxes
 for new results; legacy single-person projects use CPU face search and tracking.
 Face sidecars use the selected export’s FPS and timeline offsets. The default
@@ -357,7 +358,12 @@ spec) and keeps the face take order for `_boxes_NN` names. `publish()` runs
 after the motion export and reports every failure as `info`; a box problem never
 fails the export. Rows carry `export_boxes`/`boxes_format` only when the option
 is checked, so unchecked requests and outputs are unchanged. Character export
-has no box option.
+has no box option. The dialog's box controls are reset by **Defaults** and are
+not remembered in `config/local.json`. `publish()` adds `box_outputs` or
+`box_error` to its `info` events so `export --boxes {json,json_csv}` can list
+the files and failures (`cli_runner.SIDECAR_KEYS`, as for face files).
+ViDiHand2 takes raise `box_export.Unsupported` and end in
+`Box export skipped: …`.
 
 Sources: single-camera takes use `tracking.npz` (`observed` = `detected`,
 otherwise `interpolated`), confidence from the read-only `observations.sqlite`,
@@ -384,6 +390,87 @@ displayed orientation when rotation metadata transposed the working clip.
 manifest `source` is the substituted project media. Do not change inference,
 publication or correction modules for this feature. See
 [the user fields and limits](USER_GUIDE.md#bounding-box-export).
+
+### Multi-camera face fusion
+
+`face_cameras.py` stores **Use all cameras** in `face_cameras.json`
+(`{"version": 1, "all_cameras": bool}`) in the people group. It is a MAMMA
+project setting, separate from `face_data.FACE_OPTIONS`,
+`project.json["face_options"]` and Default Settings. Only an explicit `true`
+enables it. The GUI default is on when `face_tracks.camera_views()` resolves
+two or more cameras and no `face_capture.npz` exists, otherwise off. The GUI
+(`face_job`) and `face track --all-cameras/--no-all-cameras` save the shown
+or requested value before a face job, only when it changes; restoring and
+opening a project write nothing. Never write it for non-MAMMA, single-camera
+or ViDiHand2 projects. The checkbox lives in `face_options_panel` but is not in
+`FACE_OPTION_BOXES`.
+
+`camera_views()` reads `inputs.json` and `camera-world.json` through
+`box_export.mamma_work/mamma_cameras/mamma_camera`. It requires the generation
+inside the workspace, safe names, the first ID and working size equal to the
+face clip, and every `<work>/videos/<id>.mp4`. `face_data.capture_views()` also
+requires projected takes for every person. `fingerprint(..., options=,
+views=)` appends `['all_cameras', FUSION_VERSION, [[name, file_stat(video)],
+...], file_stat(inputs.json), file_stat(camera-world.json)]` after the options
+block only when views resolve; otherwise the identity is byte-identical to the
+single-camera form for the same options. `FaceArchive` resolves the same views,
+so changing the setting or a camera file makes the archive out of date.
+`face_playback.archive_key` includes `face_cameras.json`. Unresolved views fall
+back to one camera with an `info` message.
+
+`face_capture.track_clip()` is the shared per-clip loop (search box, crop,
+`read_face`, `belongs`, `duplicates`); the single-camera path keeps identical
+arrays, members and events. `face_views.capture_all()` runs it per view, one
+reader and one set of landmarkers at a time with `cv2.setNumThreads(2)` and the
+`SENSITIVE` settings, applies `lips_open` per view on that view's used
+detections, then scores, weights and fuses with `face_multiview.py` (pure
+numpy). `read_projected(takes, info, view)` projects the saved joints through a
+`CameraView`; the primary view equals the default projection.
+
+Scores per person, camera and frame lie in [0, 1]; 0 rejects the view:
+
+- facing: `R_head[:, 2]` against the direction to the camera centre
+  (`-R.T @ t`), full up to `FACING_FULL_DEG` 30, smoothstep to 0 at
+  `FACING_LIMIT_DEG` 85. Without saved rotations, facing 1 and lateral 0.
+- size: landmark x extent, `SIZE_MIN_PX` 24 to `SIZE_FULL_PX` 96.
+- agreement: detected nose (`raw[1]`) to the projected expected nose
+  (`HEAD_TO_NOSE` (0, .013, .119) m from SMPL-X head joint 15) in face widths,
+  full at `AGREEMENT_FULL` 0.35, 0 at `AGREEMENT_LIMIT` 1.5.
+- occlusion: share of the detected landmark box covered by other people's
+  masks (IDs from `box_export.mask_identity`); 0 above `OCCLUSION_LIMIT` 0.5.
+  The detected box is used because the Track Face search square is about 0.44
+  body heights wide and would count neighbours. A mask is decoded only when
+  that person's projected joint box, padded by `OCCLUDER_PAD` 0.1, overlaps,
+  one PNG at a time. Without masks or mapping the term is 1 and `occlusion`
+  records `none` or `partial`.
+
+A view is valid on a frame when its detection passed the hard checks and its
+score is above 0. `view_weights()` uses an edge-normalised, zero-phase Hann
+low-pass of radius `WINDOW_S` 0.2 s, forward hysteresis against the best view
+(`GATE_ON` 0.5, `GATE_OFF` 0.25) and the same low-pass on the gate: weight =
+faded gate × valid × smoothed score. If no weighted view is valid, the valid
+views are used by smoothed score; weights are normalised. Non-sided channels
+use these weights. `*Left`/`*Right` use `max(1 + SIDE_GAIN 0.8 × side ×
+lateral, SIDE_FLOOR 0.1)` with lateral = `R_head[:, 0]` · direction; +X is the
+subject's left, checked on saved ExMR takes. `NON_SIDED` holds `jawLeft`,
+`jawRight`, `mouthLeft` and `mouthRight`. Gaze `eyeLook*` weights are also
+multiplied by facing², so the most frontal view dominates. `tongueOut` stays 0
+and `valid` is any view. `MEDIAPIPE_LEFT_IS_SUBJECT_LEFT` holds the unverified
+assumption that MediaPipe's `*Left` is the subject's left. Offsets are per-view
+`expression_offsets` against the neutral frame chosen from the fused values (a
+view without that frame uses its own), combined with the non-sided weights.
+
+Multi-camera archives keep the usual fused keys and `capture_options` and add
+`face_boxes` (people, views, frames, 4), `views`, `view_valid` (people, views,
+frames, bool), `view_weights` (float32), `fusion` (`all_cameras/1`) and
+`occlusion` per view. `FaceArchive` exposes them as optional attributes with
+shape checks. TXT export adds `# cameras=` and trailing `cameras` and
+`camera_weights` columns only for two or more views with weights; single-camera
+TXT and Live Link CSV are unchanged. Box export maps `views` to cameras.
+Do not change inference, publication or correction modules for this feature;
+none of its files enter an inference cache identity. See
+`tests/test_face_multiview.py` (stubbed MediaPipe) and
+`tests/test_face_cameras_gui.py`.
 
 ### PromptHMR setup and verification
 

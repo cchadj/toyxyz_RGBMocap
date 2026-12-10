@@ -13,7 +13,7 @@ def main(emit):
     from . import box_export
     sidecars=plan(args.output,stage)
     try:boxes=box_export.plan(args.output,stage)
-    except Exception as error:boxes=[];emit('info',message=f'Box export skipped: {error}')
+    except Exception as error:boxes=[];emit('info',message=f'Box export skipped: {error}',box_error=f'Box export skipped: {error}')
     count=run(args.output,emit)
     publish(sidecars,emit)
     box_export.publish(boxes,emit)

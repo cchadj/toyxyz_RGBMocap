@@ -71,6 +71,26 @@ def model_command(args, report):
     return {'key': model.key, 'path': str(model.path)}
 
 
+def face_cameras_choice(root, requested):
+    """Save Use all cameras like the desktop app before a face job; None when not offered.
+
+    Only a MAMMA project whose two or more camera views resolve has the
+    setting. Without a request the saved choice, or its default, is kept.
+    """
+    from .face_cameras import effective, save, saved
+    from .face_data import manifest
+    from .face_tracks import camera_views
+    views, reason = camera_views(root, manifest(root))
+    if views is None:
+        if requested:
+            raise ValueError(f'--all-cameras needs a MAMMA project with two or more cameras: {reason}.')
+        return None
+    chosen = effective(root, True) if requested is None else requested
+    if saved(root) != chosen:
+        save(root, chosen)
+    return chosen
+
+
 def face_command(args, report):
     from .cli_workflows import environment, model_project
     from .face_data import FaceArchive, root_for
@@ -92,9 +112,13 @@ def face_command(args, report):
         options = saved_options(root)
         options.update({key: getattr(args, key) for key in FACE_OPTIONS if getattr(args, key, None) is not None})
         flags += ['--face-options', json.dumps(options)]
+        cameras = face_cameras_choice(root, getattr(args, 'all_cameras', None))
         run_worker('face_track', flags, environment('auto'), report)
         archive = FaceArchive(root)
-        return {'project': str(root), 'people': list(archive.ids)}
+        result = {'project': str(root), 'people': list(archive.ids)}
+        if cameras is not None:
+            result['all_cameras'] = cameras
+        return result
     archive = FaceArchive(root)
     if args.action == 'neutral':
         if args.frame < 1:

@@ -601,7 +601,11 @@ class MaskFolder:
         return read_mask(self.folder/name) if name is not None else None
 
 
-def mapping_samples(landmarks, visibility, take, raw_id):
+def mapping_samples(landmarks, visibility, first, raw_id):
+    """Visible landmark pixels on up to MAPPING_FRAMES scene frames.
+
+    ``visibility`` covers scene frames ``first`` onwards for ``raw_id``.
+    """
     strong = (visibility > VISIBLE).sum(axis=1)
     frames = np.flatnonzero(strong >= MAPPING_MIN_LANDMARKS)
     if not frames.size:
@@ -609,18 +613,51 @@ def mapping_samples(landmarks, visibility, take, raw_id):
     picks = np.unique(frames[np.linspace(0, len(frames) - 1, min(MAPPING_FRAMES, len(frames))).round().astype(int)])
     samples = []
     for frame in picks:
-        scene = take.first + int(frame)
+        scene = first + int(frame)
         points = np.array(landmarks[scene, raw_id, :, :2], float)  # Copy out of the map.
         samples.append((scene, points[visibility[frame] > VISIBLE]))
     return samples
 
 
-def mamma_inputs(take):
-    root, group = take.root, take.root_state
+def read_landmarks(path, total):
+    """One camera's saved landmarks and visibilities, mapped when stored."""
+    landmarks = visible = None
+    try:
+        landmarks = npz_array(path, 'landmarks')
+        visible = npz_array(path, 'visibilities')
+        if (visible.ndim != 3 or landmarks.ndim != 4 or visible.shape[0] != total
+                or landmarks.shape[:3] != visible.shape or landmarks.shape[3] < 2):
+            raise ValueError('landmarks do not match the scene')
+    except BaseException:
+        release(landmarks)
+        release(visible)
+        raise
+    return landmarks, visible
+
+
+def mask_identity(landmarks, visible, raw_id, ranges, size, masks):
+    """Mask file ID of a fitted person in one camera, or None.
+
+    ``ranges`` lists the person's [first, end) scene frame ranges.
+    """
+    samples = []
+    for first, end in ranges:
+        visibility = np.array(visible[first:end, raw_id], np.float32)
+        samples.extend(mapping_samples(landmarks, visibility, first, raw_id))
+    return match_mask_id(raw_id, samples, size, masks.read, masks.ids)
+
+
+def mamma_work(root, group):
+    """Validated inference generation and workspace folders of a people group."""
     work = (root/group['mamma_work']).resolve()
     workspace = (root/group['workspace_root']).resolve()
     if not work.is_relative_to(workspace) or not root.is_relative_to(workspace):
         raise ValueError('Invalid MAMMA data path.')
+    return work, workspace
+
+
+def mamma_cameras(work):
+    """Ordered camera entries (primary first) and their saved calibration."""
     entries = read_json(work/'inputs.json')
     calibration = read_json(work/'camera-world.json')
     if not isinstance(entries, list) or not entries or set(calibration) != {e['id'] for e in entries}:
@@ -629,6 +666,36 @@ def mamma_inputs(take):
         name = entry['id']
         if not isinstance(name, str) or Path(name).name != name or any(c in name for c in '/\\:'):
             raise ValueError('Invalid MAMMA camera name.')
+    return entries, calibration
+
+
+def mamma_camera(entry, saved):
+    """Working size, working-pixel K and Y-up world_to_camera of one camera."""
+    from .mamma_body import WORLD_ROTATION
+    name = entry['id']
+    working = [int(v) for v in entry['size']]
+    if len(working) != 2 or min(working) <= 0:
+        raise ValueError('Invalid working video size.')
+    K = np.asarray(saved['intrinsic_matrix'], float)
+    size = saved.get('image_size') or working
+    if K.shape != (3, 3) or not np.isfinite(K).all():
+        raise ValueError(f'{name}: invalid camera intrinsics.')
+    if list(size) != working:
+        K = K.copy()
+        K[0] *= working[0]/float(size[0])
+        K[1] *= working[1]/float(size[1])
+    ext = np.asarray(saved['extrinsics_matrix'], float)
+    if ext.shape != (3, 4) or not np.isfinite(ext).all():
+        raise ValueError(f'{name}: invalid camera extrinsics.')
+    matrix = np.eye(4)
+    matrix[:3, :3] = ext[:, :3]@WORLD_ROTATION.T
+    matrix[:3, 3] = ext[:, 3]
+    return working, K, matrix
+
+
+def mamma_inputs(take):
+    work, workspace = mamma_work(take.root, take.root_state)
+    entries, calibration = mamma_cameras(work)
     try:
         originals = {e['id']: e.get('metadata', {}) for e in read_json(workspace/'project.json').get('mamma_inputs', [])}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -647,7 +714,6 @@ def mamma_raw_id(take):
 
 
 def mamma_records(take, archives, notes):
-    from .mamma_body import WORLD_ROTATION
     work, entries, calibration, originals = mamma_inputs(take)
     raw_id = mamma_raw_id(take)
     total = int(take.root_state['frames'])
@@ -661,27 +727,12 @@ def mamma_records(take, archives, notes):
     cameras, views = [], []
     for entry in entries:
         name = entry['id']
-        saved = calibration[name]
-        working = [int(v) for v in entry['size']]
+        working, K, matrix = mamma_camera(entry, calibration[name])
         meta = originals.get(name, {})
         if not meta and name == take.root_state.get('source', {}).get('id'):
             meta = take.root_state['source']
         camera = make_camera(name, entry.get('original_size') or (meta.get('width'), meta.get('height')),
                              working, meta.get('fps'), meta.get('frames'))
-        K = np.asarray(saved['intrinsic_matrix'], float)
-        size = saved.get('image_size') or working
-        if K.shape != (3, 3) or not np.isfinite(K).all():
-            raise ValueError(f'{name}: invalid camera intrinsics.')
-        if list(size) != working:
-            K = K.copy()
-            K[0] *= working[0]/float(size[0])
-            K[1] *= working[1]/float(size[1])
-        ext = np.asarray(saved['extrinsics_matrix'], float)
-        if ext.shape != (3, 4) or not np.isfinite(ext).all():
-            raise ValueError(f'{name}: invalid camera extrinsics.')
-        matrix = np.eye(4)
-        matrix[:3, :3] = ext[:, :3]@WORLD_ROTATION.T
-        matrix[:3, 3] = ext[:, 3]
         visibility = None
         mask_id = None
         problem = 'no saved landmarks'
@@ -690,17 +741,13 @@ def mamma_records(take, archives, notes):
         if path.is_file():
             landmarks = visible = None
             try:
-                landmarks = npz_array(path, 'landmarks')
-                visible = npz_array(path, 'visibilities')
-                if (visible.ndim != 3 or landmarks.ndim != 4 or visible.shape[0] != total
-                        or landmarks.shape[:3] != visible.shape or landmarks.shape[3] < 2):
-                    raise ValueError('landmarks do not match the scene')
+                landmarks, visible = read_landmarks(path, total)
                 if raw_id >= visible.shape[1]:
                     raise ValueError('the fitted person has no landmarks')
                 visibility = np.array(visible[take.first:take.first + take.frames, raw_id], np.float32)
                 if masks.names:
-                    mask_id = match_mask_id(raw_id, mapping_samples(landmarks, visibility, take, raw_id),
-                                            working, masks.read, masks.ids)
+                    mask_id = mask_identity(landmarks, visible, raw_id, [(take.first, take.first + take.frames)],
+                                            working, masks)
             except (OSError, ValueError, KeyError, IndexError, zipfile.BadZipFile) as error:
                 visibility = mask_id = None
                 problem = str(error) or 'unreadable landmarks'
@@ -754,9 +801,19 @@ def mamma_records(take, archives, notes):
 
 # Files -----------------------------------------------------------------------
 
+class Unsupported(ValueError):
+    """A take whose model has no person boxes to export."""
+
+
+# First-person takes follow the camera wearer, who is not visible in the video.
+UNSUPPORTED = {'vidihand2': 'ViDiHand2 first-person takes have no person boxes'}
+
+
 def take_boxes(project, person_name=None, archives=None):
     """Header, record iterator and notes for one exported take."""
     take = load_take(project)
+    if take.model in UNSUPPORTED:
+        raise Unsupported(UNSUPPORTED[take.model] + '.')
     notes = []
     if take.model == 'mamma' and take.root_state.get('mamma_work'):
         cameras, rows = mamma_records(take, archives, notes)
@@ -877,12 +934,19 @@ def publish(rows, emit):
         try:
             target = Path(row['target'])
             if not target.is_file():
+                message = f'Box export for {name}: the exported motion file is missing: {target}'
+                emit('info', message=message, box_error=message)
                 continue
             header, records, notes = take_boxes(row['project'], row.get('rig_name'), archives)
             extensions = FORMATS.get(row.get('boxes_format', 'json'), FORMATS['json'])
             written, count = write_files(target.parent, target.stem + suffix, header, records, extensions)
             for note in notes:
                 emit('info', message=f'Box export for {name}: {note}')
-            emit('info', message=f'Exported boxes ({count} records): ' + ', '.join(map(str, written)))
+            emit('info', message=f'Exported boxes ({count} records): ' + ', '.join(map(str, written)),
+                 box_outputs=[str(path) for path in written])
+        except Unsupported as error:
+            message = f'Box export skipped: {error}'
+            emit('info', message=message, box_error=message)
         except Exception as error:  # A box file never fails the motion export.
-            emit('info', message=f'Box export for {name}: {error}')
+            message = f'Box export for {name}: {error}'
+            emit('info', message=message, box_error=message)

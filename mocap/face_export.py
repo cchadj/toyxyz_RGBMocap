@@ -70,25 +70,48 @@ def expression_frames(archive, project, state, filtered):
         yield frame, sample, source, weights
 
 
+def multi_camera(archive):
+    """Whether the archive fused two or more camera views."""
+    return (getattr(archive, 'view_weights', None) is not None and archive.views is not None
+            and len(archive.views) >= 2)
+
+
+def camera_columns(archive, slot, sample):
+    """Views that supplied a capture sample and their normalised weights."""
+    if sample < 0:
+        return ['', '']
+    used = [(name, round(float(weight), 4)) for name, weight in
+            zip(archive.views, archive.view_weights[slot, :, sample])]
+    used = [(name, weight) for name, weight in used if weight > 0]
+    return [';'.join(name for name, _ in used), ';'.join(f'{weight:.4f}' for _, weight in used)]
+
+
 def write_txt(stream, archive, project, state, offset, leading, name, filtered):
     fps=float(state['fps'])
+    cameras=multi_camera(archive)
     stream.write('# rgbmocap_face_v1\n')
     stream.write('# channels=ARKit52; tongueOut=unsupported_zero\n')
     stream.write('# frame_origin=0; timestamps=seconds; missing_values=empty\n')
     stream.write('# state=tracked,held,missing,reference\n')
     stream.write('# person='+json.dumps(name,ensure_ascii=False)+'\n')
     stream.write(f'# fps={fps:.9f}; capture_fps={archive.info["fps"]}; capture_start={archive.info["start"]:.9f}\n')
+    if cameras:
+        stream.write('# cameras='+json.dumps(archive.views,ensure_ascii=False)
+                     +'; camera_weights=normalized_expression_weights; separator=semicolon\n')
     writer=csv.writer(stream,delimiter='\t',lineterminator='\n')
     writer.writerow(['export_frame','export_seconds','source_frame','source_seconds',
-                     'state','last_detected_source_frame',*archive.channels])
+                     'state','last_detected_source_frame',*archive.channels,
+                     *(['cameras','camera_weights'] if cameras else [])])
     if leading:
         index=offset-1
-        writer.writerow([index,f'{index/fps:.9f}','','','reference','',*([0.]*52)])
+        writer.writerow([index,f'{index/fps:.9f}','','','reference','',*([0.]*52),*(['',''] if cameras else [])])
+    slot=archive.index.get(state.get('person_id',1))
     for frame, sample, source, weights in expression_frames(archive, project, state, filtered):
         label='missing' if sample<0 else 'tracked' if sample==source else 'held'
         coeff=['']*52 if weights is None else [f'{v:.7f}' for v in weights]
         writer.writerow([frame+offset,f'{(frame+offset)/fps:.9f}',source,
-            f'{state["start"]+frame/fps:.9f}',label,sample if sample>=0 else '',*coeff])
+            f'{state["start"]+frame/fps:.9f}',label,sample if sample>=0 else '',*coeff,
+            *(camera_columns(archive,slot,sample) if cameras else [])])
 
 
 def live_link_timecode(frame, fps):

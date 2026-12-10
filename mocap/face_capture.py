@@ -129,60 +129,29 @@ def lips_open(geometry, values, valid, channels, np):
         values[i, mask, jaw] = np.maximum(values[i, mask, jaw], lips)
 
 
-def capture(project, requested, emit, *, options=None):
-    import numpy as np
+def neutral_index(values, np):
+    """Capture-time reference: the least expressive of the given samples."""
+    score=values@np.array([1.25 if c=='jawOpen' else .45 if c=='mouthPucker' else
+        .25 if c.startswith('eyeBlink') else .18 if c.startswith('mouthSmile') else 0
+        for c in CHANNELS])
+    return np.argmin(score)
 
-    from . import face_runtime
-    from .face_surface import expression_offsets, read_canonical, surface_binding
 
-    project = project.resolve()
-    media,info,tracks = capture_inputs(project)
-    wanted = [key for key in tracks if not requested or key in requested]
-    if not wanted:
-        raise ValueError('Check a person in the People list to track their face.')
-    try:
-        previous = FaceArchive(project)
-    except (ValueError,OSError,KeyError):
-        previous = None
-    chosen = saved_options(project, info) if options is None else face_options(options)
-    identity = fingerprint(project,media,info,tracks,options=chosen)
-    if previous is not None and previous.identity == identity and set(wanted) <= set(previous.ids):
-        return len(wanted), True
+def track_clip(media, count, fps, actors, boxes, options, task, mp, cv2, np, report, sensitive=None):
+    """Track each actor's face through one prepared clip.
 
-    count, fps = info['frames'], info['fps']
-    sensitive = SENSITIVE if chosen['sensitive_detection'] else {}
-    # Analyze the whole checked overlapping group together if a face is
-    # missing. Independently labeling the same face in separate runs can mix IDs.
-    actors = sorted(set(wanted) | (set(previous.ids) if previous else set()))
-    boxes = {}
-    # Unchecked neighbors still constrain identity when their faces are nearby.
-    for actor, source in tracks.items():
-        if isinstance(source, Path):
-            with np.load(source, allow_pickle=False) as track:
-                boxes[actor] = (track['boxes'], track['observed'])
-        elif isinstance(source, tuple):
-            from .face_tracks import read_projected
-            boxes[actor] = read_projected(source, info)
-        if actor in boxes and (boxes[actor][0].shape != (count, 4) or boxes[actor][1].shape != (count,)):
-            raise ValueError('Person tracking has a different frame count.')
-    if all(actor in boxes for actor in wanted) and not any(boxes[actor][1].any() for actor in wanted):
-        raise ValueError('No saved face search regions for the checked people. Prepare or reconstruct their motion first.')
-    folder = face_runtime.setup(emit)
-    import cv2
-    import mediapipe as mp
-    cv2.setNumThreads(2)
-    canonical = read_canonical(folder/'canonical.obj')
-    binding, indices, weights = surface_binding(info, canonical)
-    task = mp.tasks.vision
-    options = task.FaceLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(folder/'face_landmarker.task'),
-                                         delegate=mp.tasks.BaseOptions.Delegate.CPU),
-        running_mode=task.RunningMode.VIDEO,num_faces=1,output_face_blendshapes=True,**sensitive)
+    Returns per-actor landmark geometry, values, validity, landmark extents
+    and nose positions in that clip's working pixels. ``boxes`` maps people
+    to (boxes, observed) search regions in the same pixels; checked people
+    without boxes use the single-person search. Landmarkers and the reader
+    are closed before returning.
+    """
+    sensitive = sensitive or {}
     geometry = np.zeros((len(actors),count,len(POINTS),3),np.float32)
     values = np.zeros((len(actors),count,52),np.float32)
     valid=np.zeros((len(actors),count),bool)
-    # Landmark extents of accepted detections, per view, in working pixels.
-    face_boxes=np.full((len(actors),1,count,4),np.nan,np.float32)
+    extents=np.full((len(actors),count,4),np.nan,np.float32)
+    noses=np.full((len(actors),count,2),np.nan,np.float32)
     channels=CHANNELS
     with ExitStack() as stack:
         predict = [stack.enter_context(task.FaceLandmarker.create_from_options(options)) for _ in actors]
@@ -231,31 +200,103 @@ def capture(project, requested, emit, *, options=None):
             for slot in candidates.keys()-rejected:
                 valid[slot,frame]=True
                 points=candidates[slot][:468,:2]
-                face_boxes[slot,0,frame]=(*points.min(0),*points.max(0))
+                extents[slot,frame]=(*points.min(0),*points.max(0))
+                noses[slot,frame]=candidates[slot][1,:2]
             if frame%15==0 or frame==count-1:
-                emit('progress',current=frame+1,total=count,message='Tracking faces')
-    if chosen['jaw_from_lips']:
-        lips_open(geometry,values,valid,channels,np)
-    offsets=np.zeros(geometry.shape[:-1]+(2,),dtype=np.float32)
-    channel = {key:i for i,key in enumerate(channels)}
-    for i,mask in enumerate(valid):
-        if not mask.any():
-            continue
-        score=values[i,mask]@np.array([1.25 if c=='jawOpen' else .45 if c=='mouthPucker' else
-            .25 if c.startswith('eyeBlink') else .18 if c.startswith('mouthSmile') else 0
-            for c in channels])
-        best=np.argmin(score)
-        samples=geometry[i,mask]
-        offsets[i,mask]=expression_offsets(samples,samples[best],canonical)
-    for i, mask in enumerate(valid):
-        emit('info',message=f'Face tracking Person {actors[i]}: {int(mask.sum())}/{count} frames detected.')
+                report(frame+1)
+    return geometry, values, valid, extents, noses
+
+
+def capture(project, requested, emit, *, options=None):
+    import numpy as np
+
+    from . import face_runtime
+    from .face_data import capture_views
+    from .face_surface import expression_offsets, read_canonical, surface_binding
+
+    project = project.resolve()
+    media,info,tracks = capture_inputs(project)
+    wanted = [key for key in tracks if not requested or key in requested]
+    if not wanted:
+        raise ValueError('Check a person in the People list to track their face.')
+    try:
+        previous = FaceArchive(project)
+    except (ValueError,OSError,KeyError):
+        previous = None
+    chosen = saved_options(project, info) if options is None else face_options(options)
+    views, problem = capture_views(project, info, tracks)
+    if problem:
+        emit('info', message=f'Use all cameras: {problem}. Tracking faces in the first camera only.')
+    identity = fingerprint(project,media,info,tracks,options=chosen,views=views)
+    if previous is not None and previous.identity == identity and set(wanted) <= set(previous.ids):
+        return len(wanted), True
+
+    count, fps = info['frames'], info['fps']
+    sensitive = SENSITIVE if chosen['sensitive_detection'] else {}
+    # Analyze the whole checked overlapping group together if a face is
+    # missing. Independently labeling the same face in separate runs can mix IDs.
+    actors = sorted(set(wanted) | (set(previous.ids) if previous else set()))
+    boxes = {}
+    # Unchecked neighbors still constrain identity when their faces are nearby.
+    for actor, source in tracks.items():
+        if isinstance(source, Path):
+            with np.load(source, allow_pickle=False) as track:
+                boxes[actor] = (track['boxes'], track['observed'])
+        elif isinstance(source, tuple):
+            from .face_tracks import read_projected
+            boxes[actor] = read_projected(source, info)
+        if actor in boxes and (boxes[actor][0].shape != (count, 4) or boxes[actor][1].shape != (count,)):
+            raise ValueError('Person tracking has a different frame count.')
+    regions = None
+    if views is not None:
+        from .face_views import search_regions
+        regions = search_regions(tracks, info, views)
+        searched = [view[actor] for view in regions for actor in wanted]
+    else:
+        searched = [boxes[actor] for actor in wanted] if all(actor in boxes for actor in wanted) else None
+    if searched is not None and not any(seen.any() for _, seen in searched):
+        raise ValueError('No saved face search regions for the checked people. Prepare or reconstruct their motion first.')
+    folder = face_runtime.setup(emit)
+    import cv2
+    import mediapipe as mp
+    cv2.setNumThreads(2)
+    canonical = read_canonical(folder/'canonical.obj')
+    binding, indices, weights = surface_binding(info, canonical)
+    task = mp.tasks.vision
+    options = task.FaceLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(folder/'face_landmarker.task'),
+                                         delegate=mp.tasks.BaseOptions.Delegate.CPU),
+        running_mode=task.RunningMode.VIDEO,num_faces=1,output_face_blendshapes=True,**sensitive)
+    if views is not None:
+        from .face_views import capture_all
+        arrays = capture_all(project, info, tracks, actors, views, regions, options, task, mp, cv2, canonical,
+                             emit, sensitive=sensitive, jaw_from_lips=chosen['jaw_from_lips'])
+    else:
+        report = lambda current: emit('progress',current=current,total=count,message='Tracking faces')
+        geometry, values, valid, extents, _ = track_clip(media, count, fps, actors, boxes, options,
+                                                         task, mp, cv2, np, report, sensitive)
+        if chosen['jaw_from_lips']:
+            lips_open(geometry,values,valid,CHANNELS,np)
+        offsets=np.zeros(geometry.shape[:-1]+(2,),dtype=np.float32)
+        for i,mask in enumerate(valid):
+            if not mask.any():
+                continue
+            best=neutral_index(values[i,mask],np)
+            samples=geometry[i,mask]
+            offsets[i,mask]=expression_offsets(samples,samples[best],canonical)
+        for i, mask in enumerate(valid):
+            emit('info',message=f'Face tracking Person {actors[i]}: {int(mask.sum())}/{count} frames detected.')
+        # Landmark extents of accepted detections, per view, in working pixels.
+        arrays = dict(valid=valid, values=values, offsets=offsets, face_boxes=extents[:, None],
+                      views=np.asarray(view_names(info)))
     media,info,tracks=capture_inputs(project)
     if fingerprint(project,media,info,tracks,options=chosen)!=identity:
         raise ValueError('The input or Person tracks changed during face capture.')
-    write(project,identity=identity,ids=np.asarray(actors,dtype=np.int32),channels=np.asarray(channels),
-          valid=valid,values=values,offsets=offsets,indices=indices,weights=weights,binding_type=binding,
-          capture_options=np.asarray([key for key in CAPTURE_OPTIONS if chosen[key]],dtype=str),
-          face_boxes=face_boxes,views=np.asarray(view_names(info)))
+    extra = {key: arrays.pop(key) for key in ('face_boxes', 'views', 'view_valid', 'view_weights',
+                                               'fusion', 'occlusion') if key in arrays}
+    write(project,identity=identity,ids=np.asarray(actors,dtype=np.int32),channels=np.asarray(CHANNELS),
+          **arrays,indices=indices,weights=weights,binding_type=binding,
+          capture_options=np.asarray([key for key in CAPTURE_OPTIONS if chosen[key]],dtype=str),**extra)
     return len(wanted),False
 
 

@@ -717,6 +717,11 @@ def build_workspace(w):
     w.face_steady_blinks.setToolTip(tooltip_text('Smoothed face curves blink both eyes together by the less closed eye, above its resting level over the surrounding second. Helps when a lowered gaze reads as half-closed eyes. Unsmoothed exports keep the tracked values. Off by default.'))
     for checkbox in (w.face_sensitive,w.face_jaw,w.face_steady_blinks):
         face_options.addWidget(checkbox);checkbox.toggled.connect(w.face_options_toggled)
+    # MAMMA only, shown for two or more cameras; a project setting, not a default.
+    w.face_all_cameras=QCheckBox('Use all cameras')
+    w.face_all_cameras.setToolTip(tooltip_text('MAMMA: track each checked person’s face in every camera and combine the expressions frame by frame, favoring cameras with a clear, frontal view of the face. Takes about N times the single-camera face tracking time for N cameras. Off tracks the first camera only. On by default for new captures. Changing it tracks faces again.'))
+    w.face_all_cameras.hide()
+    face_options.addWidget(w.face_all_cameras);w.face_all_cameras.toggled.connect(w.face_all_cameras_toggled)
     neutral_row = QHBoxLayout()
     w.neutral_face_note = WrappedLabel('Neutral: Default')
     w.neutral_face_note.setObjectName('muted')
