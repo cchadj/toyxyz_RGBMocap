@@ -24,7 +24,8 @@ BUILT_IN = dict(flow_options=dict(camera_interval=0, vggt_opt=True, fast_sam=Tru
                                 foot_lock=True, hand_lock=False, body_contact=False, hand_floor_guard=False, knee_pin=False, stay_in_place=False,
                                 finger_smoothing=False),
                 track_face=False,
-                face_options=dict(sensitive_detection=False, jaw_from_lips=False, steady_blinks=False))
+                face_options=dict(sensitive_detection=False, jaw_from_lips=False, steady_blinks=False,
+                                  expression_model=False))
 
 
 class DefaultSettingsTest(unittest.TestCase):
@@ -123,7 +124,7 @@ class DefaultSettingsTest(unittest.TestCase):
         self.assertEqual(window.status.text(), status)
         self.assertEqual({group: len(values) for group, values in preview.items()},
                          {'GVHMR': 3, 'FlowHMR': 8, 'ExMR': 3, 'PromptHMR': 2, 'MAMMA': 1, 'GEM-X': 1,
-                          'Motion Correction': 9, 'Processing Resources': 1, 'Face Tracking': 4})
+                          'Motion Correction': 9, 'Processing Resources': 1, 'Face Tracking': 5})
         self.assertEqual(preview['GEM-X'], {'Smoothing': 'Off'})
         self.assertEqual(preview['FlowHMR']['Camera / Sampling'], 'Every 5 Frames')
         self.assertEqual(preview['FlowHMR']['VGGT-Ω OPT'], 'Off')
@@ -156,7 +157,8 @@ class DefaultSettingsTest(unittest.TestCase):
                                                          'Hand Floor Guard': 'Off', 'Knee Pin (Experimental)': 'Off',
                                                          'Stay in Place (Experimental)': 'Off', 'Finger Smoothing': 'Off'})
         self.assertEqual(preview['Face Tracking'], {'Track Face': 'Off', 'Sensitive Detection': 'Off',
-                                                    'Jaw from Lips': 'Off', 'Steady Blinks': 'Off'})
+                                                    'Jaw from Lips': 'Off', 'Expression Model': 'Off',
+                                                    'Steady Blinks': 'Off'})
         self.assertEqual(preview, click_confirmation(reset, QDialogButtonBox.StandardButton.Ok))
         self.assertNotIn(DEFAULTS, self.read())
         self.assertEqual(window.status.text(), 'Default settings reset for new videos.')
@@ -253,6 +255,7 @@ class DefaultSettingsTest(unittest.TestCase):
         window.stay_in_place.setChecked(True)
         window.finger_smoothing.setChecked(True)
         window.face_jaw.setChecked(True)
+        window.face_expression_model.setChecked(True)
         window.foot_lock.setChecked(False)
         self.assertFalse(window.stay_in_place.isEnabled())
         window.foot_lock.setChecked(True)
@@ -270,6 +273,7 @@ class DefaultSettingsTest(unittest.TestCase):
         expected['correction']['finger_smoothing'] = True
         expected['track_face'] = True
         expected['face_options']['jaw_from_lips'] = True
+        expected['face_options']['expression_model'] = True
         second = self.window()
         self.assertEqual(self.state(second), expected)
         self.assertFalse(second.busy)
@@ -455,13 +459,15 @@ class DefaultSettingsTest(unittest.TestCase):
         (root / 'project.json').write_text('{}', encoding='utf-8')
         with patch.object(window, 'face_project', return_value=root):
             self.assertEqual(window.saved_face_options(),
-                             dict(sensitive_detection=False, jaw_from_lips=False, steady_blinks=True))
+                             dict(sensitive_detection=False, jaw_from_lips=False, steady_blinks=True,
+                                  expression_model=False))
             (root / FILE).write_bytes(b'')
             self.assertEqual(window.saved_face_options(), BUILT_IN['face_options'])
             (root / 'project.json').write_text(json.dumps({'face_options': {'jaw_from_lips': True}}), encoding='utf-8')
             window.restore_track_face(True)
         self.assertEqual(window.selected_face_options(),
-                         dict(sensitive_detection=False, jaw_from_lips=True, steady_blinks=False))
+                         dict(sensitive_detection=False, jaw_from_lips=True, steady_blinks=False,
+                              expression_model=False))
         self.assertFalse(window.busy)
 
     def test_face_options_follow_track_face_readiness_and_restore_refreshes_overlay(self):
@@ -474,7 +480,7 @@ class DefaultSettingsTest(unittest.TestCase):
             window.update_readiness()
             enabled = not (busy or contact_saving)
             self.assertEqual(window.track_face.isEnabled(), enabled)
-            for box in (window.face_sensitive, window.face_jaw, window.face_steady_blinks):
+            for box in (window.face_sensitive, window.face_jaw, window.face_expression_model, window.face_steady_blinks):
                 self.assertEqual(box.isEnabled(), enabled)
 
     def test_unreadable_files_keep_built_in_values(self):

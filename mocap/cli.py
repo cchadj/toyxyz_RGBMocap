@@ -96,6 +96,11 @@ def parser():
     exp.add_argument('--whole-scene', action='store_true', help='MAMMA native Blender scene.')
     exp.add_argument('--face', choices=('txt','livelink_csv'))
     exp.add_argument('--raw-face', action='store_true')
+    exp.add_argument('--face-emotion', action='store_true',
+                     help='With --face txt, add emotion and emotion_score columns: rule-of-thumb labels, '
+                          'or the Expression Model labels for faces tracked with it.')
+    exp.add_argument('--boxes', choices=('json', 'json_csv'),
+                     help='Also write per-frame body and face bounding boxes beside each exported file.')
     exp.add_argument('--no-camera-animation', action='store_true')
     camera_refinement_flag(exp, 'Override background refinement for the animated Blender camera (FlowHMR / ExMR).')
     outputs = exp.add_mutually_exclusive_group(required=True)

@@ -308,17 +308,19 @@ copies the archive and preserves the timestamps used to validate it.
 Track Face keeps enabled options in the model folder's `project.json` after
 a successful job. The face archive records the applied capture options with
 the arrays so it stays readable if saving the preferences is interrupted.
-Sensitive Detection (MediaPipe confidences 0.1) and Jaw from Lips (jawOpen
-raised to the inner-lip gap over eye width) join the capture fingerprint only
-when enabled. Captures with both off keep the existing identity and format
-version. Recomputing a capture includes previously archived people alongside
+Sensitive Detection (MediaPipe confidences 0.1), Jaw from Lips (jawOpen
+raised to the inner-lip gap over eye width) and Expression Model join the
+capture fingerprint only when enabled; new options go at the end of
+`FACE_OPTIONS` and `CAPTURE_OPTIONS`. Captures with all of them off keep the
+existing identity and format version. Recomputing a capture includes previously archived people alongside
 the checked people. Steady Blinks affects smoothed curves and reuses the
 existing face capture. The GUI restores saved options or local defaults.
 Per-person validity determines a deterministic
 last-observation hold on the viewport and in exports, including backward seeks.
 Keep capture off the GUI thread and never feed it into body inference or contact
 correction. MAMMA and PromptHMR locate faces in the primary camera with saved
-initial joints and the take camera. The viewport binds expression contours to
+initial joints and the take camera; MAMMA can also use every calibrated camera
+(see [Multi-camera face fusion](#multi-camera-face-fusion)). The viewport binds expression contours to
 the installed mesh surface in the same per-take transform. GEM-X retains its primary person boxes
 for new results; legacy single-person projects use CPU face search and tracking.
 Face sidecars use the selected export’s FPS and timeline offsets. The default
@@ -347,6 +349,243 @@ It checks the temporary FBX for the expected blend shape channels and changing
 curves before passing it to the character worker. The character worker checks
 face data for every take, stages all FBXs with embedded faces beside their
 destinations, and restores existing outputs if publication fails.
+
+### Bounding-box export
+
+`mocap/box_export.py` is Qt-free and runs in the existing source and Blender
+export workers. `plan()` reads the same three request shapes as
+`face_export.plan()` (take rows, a combined `takes` request, the MAMMA scene
+spec) and keeps the face take order for `_boxes_NN` names. `publish()` runs
+after the motion export and reports every failure as `info`; a box problem never
+fails the export. Rows carry `export_boxes`/`boxes_format` only when the option
+is checked, so unchecked requests and outputs are unchanged. Character export
+has no box option. The dialog's box controls are reset by **Defaults** and are
+not remembered in `config/local.json`. `publish()` adds `box_outputs` or
+`box_error` to its `info` events so `export --boxes {json,json_csv}` can list
+the files and failures (`cli_runner.SIDECAR_KEYS`, as for face files).
+ViDiHand2 takes raise `box_export.Unsupported` and end in
+`Box export skipped: …`.
+
+Sources: single-camera takes use `tracking.npz` (`observed` = `detected`,
+otherwise `interpolated`), confidence from the read-only `observations.sqlite`,
+GEM-X `gemx_face_boxes.npz`, and PromptHMR `initial_joints.npz` projected
+through `scene_camera.json`. MAMMA reads `inputs.json`, `camera-world.json`
+(Y-up via `mamma_body.WORLD_ROTATION`), landmarks and clean masks in the
+inference generation. The landmark raw ID to mask file ID link is verified per
+camera by landmark votes on up to 12 frames (`raw_id + 1` first); otherwise that
+camera uses projected boxes. Landmark arrays are memory-mapped when stored
+uncompressed, masks are read one at a time with `np.fromfile` and records stream
+to temporary files that are renamed without replacing existing files. No
+detection, video decoding or project writes. Projected joint boxes add 0.15 m
+around the head and wrists and 0.10 m around other joints, and require every
+joint in front of the camera.
+
+Detected face boxes come from `face_capture.npz` `face_boxes`/`views`, saved by
+new captures as landmark extents of accepted detections. They are optional
+archive members: older archives load unchanged, and `VERSION` and the capture
+fingerprint are unchanged. Estimated faces reuse `face_capture.face_square`, the
+Track Face crop geometry, on the body box or `face_tracks.project_boxes`. Boxes
+convert from working to original pixels per axis (padding for GEM-X) and use
+displayed orientation when rotation metadata transposed the working clip.
+`time_s` is on the original timeline; `time_offset` applies only when the
+manifest `source` is the substituted project media. Do not change inference,
+publication or correction modules for this feature. See
+[the user fields and limits](USER_GUIDE.md#bounding-box-export).
+
+### Multi-camera face fusion
+
+`face_cameras.py` stores **Use all cameras** in `face_cameras.json`
+(`{"version": 1, "all_cameras": bool}`) in the people group. It is a MAMMA
+project setting, separate from `face_data.FACE_OPTIONS`,
+`project.json["face_options"]` and Default Settings. Only an explicit `true`
+enables it. The GUI default is on when `face_tracks.camera_views()` resolves
+two or more cameras and no `face_capture.npz` exists, otherwise off. The GUI
+(`face_job`) and `face track --all-cameras/--no-all-cameras` save the shown
+or requested value before a face job, only when it changes; restoring and
+opening a project write nothing. Never write it for non-MAMMA, single-camera
+or ViDiHand2 projects. The checkbox lives in `face_options_panel` but is not in
+`FACE_OPTION_BOXES`.
+
+`camera_views()` reads `inputs.json` and `camera-world.json` through
+`box_export.mamma_work/mamma_cameras/mamma_camera`. It requires the generation
+inside the workspace, safe names, the first ID and working size equal to the
+face clip, and every `<work>/videos/<id>.mp4`. `face_data.capture_views()` also
+requires projected takes for every person. `fingerprint(..., options=,
+views=)` appends `['all_cameras', FUSION_VERSION, [[name, file_stat(video)],
+...], file_stat(inputs.json), file_stat(camera-world.json)]` after the options
+block only when views resolve; otherwise the identity is byte-identical to the
+single-camera form for the same options. `FaceArchive` resolves the same views,
+so changing the setting or a camera file makes the archive out of date.
+`face_playback.archive_key` includes `face_cameras.json`. Unresolved views fall
+back to one camera with an `info` message.
+
+`face_capture.track_clip()` is the shared per-clip loop (search box, crop,
+`read_face`, `belongs`, `duplicates`); the single-camera path keeps identical
+arrays, members and events. `face_views.capture_all()` runs it per view, one
+reader and one set of landmarkers at a time with `cv2.setNumThreads(2)` and the
+`SENSITIVE` settings, applies `lips_open` per view on that view's used
+detections, then scores, weights and fuses with `face_multiview.py` (pure
+numpy). `read_projected(takes, info, view)` projects the saved joints through a
+`CameraView`; the primary view equals the default projection.
+
+Scores per person, camera and frame lie in [0, 1]; 0 rejects the view:
+
+- facing: `R_head[:, 2]` against the direction to the camera centre
+  (`-R.T @ t`), full up to `FACING_FULL_DEG` 30, smoothstep to 0 at
+  `FACING_LIMIT_DEG` 85. Without saved rotations, facing 1 and lateral 0.
+- size: landmark x extent, `SIZE_MIN_PX` 24 to `SIZE_FULL_PX` 96.
+- agreement: detected nose (`raw[1]`) to the projected expected nose
+  (`HEAD_TO_NOSE` (0, .013, .119) m from SMPL-X head joint 15) in face widths,
+  full at `AGREEMENT_FULL` 0.35, 0 at `AGREEMENT_LIMIT` 1.5.
+- occlusion: share of the detected landmark box covered by other people's
+  masks (IDs from `box_export.mask_identity`); 0 above `OCCLUSION_LIMIT` 0.5.
+  The detected box is used because the Track Face search square is about 0.44
+  body heights wide and would count neighbours. A mask is decoded only when
+  that person's projected joint box, padded by `OCCLUDER_PAD` 0.1, overlaps,
+  one PNG at a time. Without masks or mapping the term is 1 and `occlusion`
+  records `none` or `partial`.
+
+A view is valid on a frame when its detection passed the hard checks and its
+score is above 0. `view_weights()` uses an edge-normalised, zero-phase Hann
+low-pass of radius `WINDOW_S` 0.2 s, forward hysteresis against the best view
+(`GATE_ON` 0.5, `GATE_OFF` 0.25) and the same low-pass on the gate: weight =
+faded gate × valid × smoothed score. If no weighted view is valid, the valid
+views are used by smoothed score; weights are normalised. Non-sided channels
+use these weights. `*Left`/`*Right` use `max(1 + SIDE_GAIN 0.8 × side ×
+lateral, SIDE_FLOOR 0.1)` with lateral = `R_head[:, 0]` · direction; +X is the
+subject's left, checked on saved ExMR takes. `NON_SIDED` holds `jawLeft`,
+`jawRight`, `mouthLeft` and `mouthRight`. Gaze `eyeLook*` weights are also
+multiplied by facing², so the most frontal view dominates. `tongueOut` stays 0
+and `valid` is any view. `MEDIAPIPE_LEFT_IS_SUBJECT_LEFT` holds the unverified
+assumption that MediaPipe's `*Left` is the subject's left. Offsets are per-view
+`expression_offsets` against the neutral frame chosen from the fused values (a
+view without that frame uses its own), combined with the non-sided weights.
+
+Multi-camera archives keep the usual fused keys and `capture_options` and add
+`face_boxes` (people, views, frames, 4), `views`, `view_valid` (people, views,
+frames, bool), `view_weights` (float32), `fusion` (`all_cameras/1`) and
+`occlusion` per view. `FaceArchive` exposes them as optional attributes with
+shape checks. TXT export adds `# cameras=` and trailing `cameras` and
+`camera_weights` columns only for two or more views with weights; single-camera
+TXT and Live Link CSV are unchanged. Box export maps `views` to cameras.
+Do not change inference, publication or correction modules for this feature;
+none of its files enter an inference cache identity. See
+`tests/test_face_multiview.py` (stubbed MediaPipe) and
+`tests/test_face_cameras_gui.py`.
+
+### Expression readout and emotion labels
+
+`face_emotion.py` (numpy only, `EMOTION_VERSION` 1, `NAME`
+`rule_of_thumb_v1`) scores `happy`, `surprised`, `sad`, `angry` and
+`disgusted` from left/right-averaged ARKit channels with the weights in
+`emotion_scores()` and the user guide. It is a documented rule of thumb, not a
+trained model; there is no fear label because fear and surprise use the same
+channels. `sequence_labels()` low-passes the scores over present frames only
+(edge- and gap-normalised Hann, `WINDOW_S` 0.15 s), then labels them in capture
+order: on at `ON` 0.35, kept until below `OFF` 0.25 or beaten by `MARGIN` 0.05
+by a label at `ON` or above, otherwise `neutral`. Missing frames get label -1
+and no score; the score of `neutral` is 1 minus the highest score.
+`strongest()` lists up to `TOP` 3 channels at `STRONG` 0.15 or above, without
+`eyeLook*` and `tongueOut`.
+
+The viewport readout (`face_ui.FaceReadout`, in the header's free space left of
+the overlay toggles so that showing it moves none of them) reads
+`archive.expressions`, which `face_smoothing.prepare_archive()` computes once on
+the playback loader thread from the same smoothed, neutral-calibrated values as
+the overlay and the Unreal stream. Per presented frame the GUI only resolves the
+sample (`FaceArchive.resolve` with the scene take's start/fps, or the
+single-video manifest cached in `update_face_overlay`, renewed with the
+overlay's own manifests) and indexes the track: no
+file access. It follows the person used by **Set Neutral**, needs **Face
+Overlay** and the overlay archive, and stays hidden for ViDiHand2. The label
+elides in a narrow header and shows the full text in its tooltip.
+
+The timeline's **Face** row shows the same labels for every timeline frame.
+`face_timeline.py` (numpy only) repeats the readout's per-frame resolution
+vectorised (`scene_take_frames` for `PeopleScene.take_at`, `capture_indices`
+for `FaceArchive.resolve`, then the held sample) and returns runs
+`(first, end, label, held)`. `face_ui.face_timeline_segments()` memoises them on
+the archive, person, frame count and timing; `update_face_timeline()` runs from
+`update_neutral_face_controls`, `people_scene_ready` and the slider's
+`rangeChanged`, never per presented frame, and needs Track Face but not Face
+Overlay. `TimelineSlider.set_expressions()` paints the runs into the slider's
+cached pixmap (`expression_revision` is in the cache key) at a cost bounded by
+the visible width. While the row is shown, `_fixed_contact_y()` moves every
+contact row down by one `TRACK_HEIGHT`; hidden, layout and pixels are unchanged.
+`EXPRESSION_STYLES` holds four hues checked pairwise for colour-vision
+separation on the track surface. Disgusted shares angry's red and differs by its
+hatch, and held runs are thin bars, not lighter colours: do not add a fifth hue
+or mark states with alpha. Tests: `tests/test_face_timeline.py` and
+`tests/test_face_timeline_gui.py`.
+
+The arrow beside the Face row (`face_channels_toggle`, in memory only) expands a
+band of `FACE_CHANNEL_ROWS` (6) line graphs, one per `archive.channels` entry,
+scrolled by `face_channel_scroll` in whole rows. `face_ui.face_timeline_data()`
+builds the runs and the channel data in one memoised step from the same
+per-frame samples (`face_timeline.frame_samples()`: the held capture sample, -1
+without face data), so labels and graphs always show the same capture frame.
+`TimelineSlider.set_face_channels(names, values, samples, held)` keeps the
+archive's `(capture frames, channels)` values by reference and bumps
+`face_channel_revision` only when the data change. While the band is expanded,
+`_fixed_contact_y()` adds its height; collapsed or without data, layout and
+pixels are as before. Painting reads only the band's rows and the frames in
+view, and with more frames than pixels draws one min/max stroke per pixel
+column (`face_timeline.column_extents()`), so the cost follows the width. Held
+frames are dashed without fill and missing frames break the line. Tests:
+`tests/test_face_channel_samples.py` and `tests/test_face_channels_gui.py`.
+
+**Emotion labels** (`FaceExportControls(emotion=True)`, source export only)
+adds `face_emotion` to the options only when checked with TXT; it is in the
+dialog's resettable controls but not in `remembered_controls`. The key travels
+through `workflow_jobs.export_row`, the MAMMA scene request, `face_export.plan`
+and `export --face txt --face-emotion`. `write_txt(..., emotion=True)` adds
+`# emotion=...` after the other comment lines and `emotion`, `emotion_score` after
+every other column, labelling that file's exported rows (held rows use the held
+values; missing and reference rows are blank). Without the key the TXT, the
+Live Link CSV and character shape keys are unchanged. Tests:
+`tests/test_face_emotion.py` and `tests/test_face_readout_gui.py`.
+
+**Expression Model** (`expression_model`, off by default) adds a trained
+classifier: HSEmotion/EmotiEffLib `enet_b0_8_va_mtl` (EfficientNet-B0,
+AffectNet, eight class logits then valence and arousal). Only with the option
+on, the worker fetches it with `face_runtime.expression_model()` into
+`HOME/cache/face_expression_model/` (outside the lock-hashed MediaPipe
+folder, so `installer/face-windows.lock` and its cache stay as they are):
+pinned URL, size and SHA-256, streamed to a temporary file and moved into place,
+reused while it verifies; every failure says to untick the option.
+`face_expression_model.py` (numpy; OpenCV passed in) holds the crop (tight
+landmark box clipped and truncated, not squared, as in the authors' MediaPipe
+demo), the preprocessing (RGB, 224 x 224, /255, ImageNet mean/std, NCHW
+float32), `softmax`, `ExpressionRecorder` and `fuse_views`. Only
+`load_classifier` and `OpenCvClassifier` touch OpenCV DNN (`readNetFromONNX`
+with its default CPU backend); tests inject a fake classifier. `track_clip`
+takes an optional recorder that classifies each accepted detection from the
+frame it already decoded; without one it is unchanged. Crops under
+`MIN_CROP_PX` (24) and non-finite outputs are skipped. With Use all cameras each
+view's usable detections are classified, and `fuse_views` combines them per
+frame with the channels' normalised view weights over the views classified
+there; a frame whose classified views all have zero weight stays unclassified.
+`face_capture.npz` then gains `EXPRESSION_MEMBERS`: per person and frame the
+probabilities, valence/arousal and a classified mask, plus the model name and
+class names. `FaceArchive` requires them exactly when the saved capture option
+is on, with the known model and class order, matching shapes and dtypes,
+finite values and classified frames inside valid frames; anything else is
+`Invalid face tracking data.` Older archives load as before.
+
+`face_emotion.model_labels()` smooths the probabilities with `smooth_scores`
+over classified frames and switches away from the current label only when
+another beats it by `MARGIN`; unclassified frames get -1. `ExpressionTrack`
+carries `names` and `method`; `archive_expressions()` returns model tracks for
+every slot of an archive with model output, else rule tracks, and consumers
+take label names from the track (`face_timeline.segments(..., names)`). The
+readout appends the smoothed probability as a whole percentage, and the readout
+and Face row tooltips use `estimate_note(method)`. `EXPRESSION_STYLES` gives
+fearful and contemptuous the hatched twin of surprised's and happy's hues, so
+there is still no fifth hue. The TXT export with `emotion` writes the model's
+per-capture-frame labels (the readout's) and names the method in its header;
+the rule export is unchanged. Valence and arousal are stored for later use only.
+Tests: `tests/test_face_expression_model.py` and
+`tests/test_face_expression_gui.py`.
 
 ### PromptHMR setup and verification
 

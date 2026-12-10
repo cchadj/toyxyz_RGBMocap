@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, Q
     QTableWidget, QTableWidgetItem, QHeaderView, QPlainTextEdit, QAbstractItemView)
 
 from .export_options import FBX_A_POSE_DEGREES
-from .face_export_ui import FaceExportControls
+from .face_export_ui import BoxExportControls, FaceExportControls
 from .local_choices import apply_choices, control_values, remember, restore
 from .tooltips import tooltip_text
 
@@ -15,7 +15,7 @@ CHOICES = 'source_export'
 
 class SourceExportDialog(QDialog):
     def __init__(self,parent=None,*,show_take_scope=False,default_all_takes=False,validate=None,take_choices=None):
-        super().__init__(parent);self.setWindowTitle('Export');self.setFixedSize(660,520)
+        super().__init__(parent);self.setWindowTitle('Export');self.setFixedSize(660,554)
         self.show_take_scope=show_take_scope
         self.validate=validate
         self.checked_exports=None
@@ -99,8 +99,10 @@ class SourceExportDialog(QDialog):
         if parent is not None and hasattr(parent,'camera_tools'):self.translation_scale.setValue(parent.camera_tools.scale.value())
         self.translation_scale.setToolTip('Approximate saved camera movement. 0 fixes the camera center; 1 uses the estimate. This does not change the source animation.')
         self.scale_label=QLabel('Camera movement scale');form.addRow(self.scale_label,self.translation_scale)
-        self.face_export = FaceExportControls()
+        self.face_export = FaceExportControls(emotion=True)
         layout.addWidget(self.face_export)
+        self.box_export = BoxExportControls()
+        layout.addWidget(self.box_export)
         self.note=QLabel();self.note.setWordWrap(True);layout.addWidget(self.note)
         self.validation_error=QPlainTextEdit()
         self.validation_error.setReadOnly(True)
@@ -211,7 +213,8 @@ class SourceExportDialog(QDialog):
     def resettable_controls(self):
         return dict(self.remembered_controls(), blend_layout=self.blend_layout,
                     whole_scene=self.whole_scene, animate_camera=self.animate_camera,
-                    background_refine=self.background_refine)
+                    background_refine=self.background_refine,**self.face_export.reset_controls(),
+                    **self.box_export.controls())
 
     def remembered_controls(self):
         # Take scope and chosen takes belong to the open project; they are not remembered.
@@ -224,7 +227,7 @@ class SourceExportDialog(QDialog):
     def options(self):
         fmt=self.format.currentData();whole=fmt=='blend' and self.model=='mamma' and self.whole_scene.isChecked()
         scope=self.take_scope.currentData() if self.show_take_scope else ('all' if whole else 'current')
-        selection=dict(take_scope=scope,**self.face_export.options())
+        selection=dict(take_scope=scope,**self.face_export.options(),**self.box_export.options())
         if scope=='selected':
             selection['selected_takes']=self.selected_take_paths or ()
         if self.model=='gemx' and fmt=='blend':

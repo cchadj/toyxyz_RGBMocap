@@ -550,6 +550,8 @@ def output_paths(args, rows):
 
 def export(args, report):
     check_camera_refinement(args)
+    if getattr(args, 'face_emotion', False) and args.face != 'txt':
+        raise ValueError('--face-emotion adds columns to the TXT face file; use it with --face txt.')
     fmt = args.format
     if args.refine_camera_rotation is not None and (fmt != 'blend' or args.no_camera_animation):
         raise ValueError('Refine Camera Rotation requires --format blend with camera animation enabled.')
@@ -576,6 +578,11 @@ def export(args, report):
                    bvh_profile=args.bvh_profile or 'generic', animate_camera=not args.no_camera_animation,
                    fbx_compatibility=args.fbx_compatibility,
                    prepend_tpose=args.prepend_tpose, place_at_origin=args.place_at_origin, symmetric_rest=args.symmetric_rest)
+    if getattr(args, 'face_emotion', False):
+        options['face_emotion'] = True
+    boxes = getattr(args, 'boxes', None)
+    if boxes:
+        options.update(export_boxes=True, boxes_format=boxes)
     if fmt == 'blend' and options['animate_camera']:
         options['background_refine'] = camera_refinement_enabled(root, args.model, args.refine_camera_rotation)
     if ue5:
@@ -628,6 +635,10 @@ def export(args, report):
                     people=list(dict.fromkeys(person['id'] for _, _, person in takes)),
                     takes=[path.relative_to(root).as_posix() for _, path, _ in takes],
                     **{key:options[key] for key in ('export_face','face_format','smooth_face')})
+        if options.get('face_emotion'):
+            data['face_emotion'] = True
+        if boxes:
+            data.update(export_boxes=True, boxes_format=boxes)
     else:
         data = dict(target=str(targets[0]), takes=plan) if combined else plan
     for target in targets:
@@ -656,6 +667,13 @@ def export(args, report):
             errors = ['Face export did not publish any files.']
         if errors:
             result.update(failed=True, face_errors=errors)
+    if boxes:
+        result['box_outputs'] = [path for event in events for path in event.get('box_outputs', ())]
+        errors = [event['box_error'] for event in events if 'box_error' in event]
+        if not errors and not result['box_outputs']:
+            errors = ['Box export did not publish any files.']
+        if errors:
+            result.update(failed=True, box_errors=errors)
     return result
 
 

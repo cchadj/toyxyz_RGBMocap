@@ -706,6 +706,7 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         face_controls_enabled = not self.busy and not self.contact_saving
         self.track_face.setEnabled(face_controls_enabled)
         self.face_options_panel.setEnabled(face_controls_enabled)
+        self.face_all_cameras.setVisible(self.face_cameras_shown())
         cache = getattr(self, '_face_playback', None)
         self.update_neutral_face_controls(cache.archive if cache else None)
         if getattr(self,'_readiness_depth',0):
@@ -1261,6 +1262,7 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         else:
             self.motion_view.update()
         self.publish_presented_stream_frame()
+        self.update_face_readout()
         if self.timer.isActive():
             now = time.perf_counter()
             self.presented_times.append(now)
@@ -2458,7 +2460,10 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         urls = event.mimeData().urls()
         if urls and not self.busy:
             if self.model_choice.currentData()=='mamma':self.load_mamma_videos([Path(url.toLocalFile()) for url in urls])
-            else:self.load_video(Path(urls[0].toLocalFile()))
+            else:
+                self.load_video(Path(urls[0].toLocalFile()))
+                if len(urls)>1:
+                    self.status.setText('Opened the first dropped video only. To open several synchronized cameras, select MAMMA in AI Motion Model first.')
 
     def closeEvent(self, event):
         if getattr(self, '_preview_export', None) is not None:

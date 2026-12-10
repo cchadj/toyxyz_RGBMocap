@@ -230,6 +230,7 @@ class PeopleWorkspace:
         self.sync_scene_visibility()
 
         self.restore_workspace_camera(consume=True)
+        self.update_face_timeline()
         if hasattr(self,'camera_tools'):self.camera_tools.sync()
         self.sync_object_readiness()
         if self.selected_object() is not None:self.update_foot_contacts()

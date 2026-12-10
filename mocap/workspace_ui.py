@@ -257,6 +257,12 @@ def build_workspace(w):
     w.viewport_fps_label.hide()
     motion_header.insertWidget(1, w.viewport_fps_label, 1)
     motion_header.setStretch(2, 0)
+    # Expression readout of the selected person, in the free space left of the overlay toggles so that
+    # showing it moves none of them; right-aligned, elided when narrow and without a minimum width.
+    from .face_ui import FaceReadout
+    w.face_readout=FaceReadout()
+    motion_header.addWidget(w.face_readout,1)
+    w.face_readout.resized.connect(w.fit_face_readout)
     w.bone_overlay=QCheckBox('Bone Overlay')
     w.bone_overlay.setChecked(True)
     w.bone_overlay.setToolTip(tooltip_text('Show the skeleton used for FBX export over the motion mesh. Display only.'))
@@ -273,6 +279,7 @@ def build_workspace(w):
     w.face_overlay.setToolTip(tooltip_text('Show tracked facial landmarks on the motion mesh. Display only.'))
     w.face_overlay.toggled.connect(w.render_changed)
     motion_header.addWidget(w.face_overlay)
+    w.face_overlay.toggled.connect(w.update_face_readout)
     w.view_choice = QComboBox()
     w.view_choice.setToolTip(tooltip_text('Choose a viewing direction. This changes the camera, not the motion.'))
     w.view_choice.addItems(["Perspective", "Front", "Back", "Right", "Left", "Top", "Bottom", "Camera Preview"])
@@ -326,6 +333,8 @@ def build_workspace(w):
     workspace_split.addWidget(editors)
 
     w.slider = TimelineSlider(Qt.Horizontal)
+    # The Face row is laid out on timeline frames, so a new frame range renews it (memoised).
+    w.slider.rangeChanged.connect(w.update_face_timeline)
     w.motion_view.foot_lock_activity = w.slider.active_contacts
     w.motion_view.hand_lock_activity = w.slider.active_hand_contacts
     w.slider.contacts_preview_changed.connect(w.motion_view.update)
@@ -713,10 +722,17 @@ def build_workspace(w):
     w.face_sensitive.setToolTip(tooltip_text('Also accept faces that MediaPipe finds with low confidence, such as small or turned faces in dance footage. Each face must still belong to the person track. Off by default. Changing it tracks faces again.'))
     w.face_jaw=QCheckBox('Jaw from Lips')
     w.face_jaw.setToolTip(tooltip_text('Open the jaw by the inner-lip gap when the tracked jawOpen stays near zero, as on small faces. Off by default. Changing it tracks faces again.'))
+    w.face_expression_model=QCheckBox('Expression Model')
+    w.face_expression_model.setToolTip(tooltip_text('Label expressions with a trained classifier (HSEmotion, trained on AffectNet) that reads each tracked face from the video, instead of the rule of thumb from the tracked channels. Used by the readout, the Face timeline row and Emotion labels in face export. Runs on CPU; first use downloads a 16 MB model. Off by default. Changing it tracks faces again.'))
     w.face_steady_blinks=QCheckBox('Steady Blinks')
     w.face_steady_blinks.setToolTip(tooltip_text('Smoothed face curves blink both eyes together by the less closed eye, above its resting level over the surrounding second. Helps when a lowered gaze reads as half-closed eyes. Unsmoothed exports keep the tracked values. Off by default.'))
-    for checkbox in (w.face_sensitive,w.face_jaw,w.face_steady_blinks):
+    for checkbox in (w.face_sensitive,w.face_jaw,w.face_expression_model,w.face_steady_blinks):
         face_options.addWidget(checkbox);checkbox.toggled.connect(w.face_options_toggled)
+    # MAMMA only, shown for two or more cameras; a project setting, not a default.
+    w.face_all_cameras=QCheckBox('Use all cameras')
+    w.face_all_cameras.setToolTip(tooltip_text('MAMMA: track each checked person’s face in every camera and combine the expressions frame by frame, favoring cameras with a clear, frontal view of the face. Takes about N times the single-camera face tracking time for N cameras. Off tracks the first camera only. On by default for new captures. Changing it tracks faces again.'))
+    w.face_all_cameras.hide()
+    face_options.addWidget(w.face_all_cameras);w.face_all_cameras.toggled.connect(w.face_all_cameras_toggled)
     neutral_row = QHBoxLayout()
     w.neutral_face_note = WrappedLabel('Neutral: Default')
     w.neutral_face_note.setObjectName('muted')

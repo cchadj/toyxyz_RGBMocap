@@ -13,7 +13,8 @@ def archive_key(root):
     if not (root / FILE).is_file():
         return None
     rows = []
-    for name in (FILE, 'project.json', 'people.json', 'input.mp4', 'tracking.npz', 'face_neutral.json'):
+    for name in (FILE, 'project.json', 'people.json', 'input.mp4', 'tracking.npz', 'face_neutral.json',
+                 'face_cameras.json'):
         path = root / name
         stamp = path.stat() if path.is_file() else None
         rows.append((stamp.st_size, stamp.st_mtime_ns) if stamp else None)

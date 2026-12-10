@@ -10,8 +10,12 @@ def main(emit):
     elif stage=='save_blend':from .blend_export import run
     else:raise ValueError('Unknown Blender export stage')
     from .face_export import plan, publish
+    from . import box_export
     sidecars=plan(args.output,stage)
+    try:boxes=box_export.plan(args.output,stage)
+    except Exception as error:boxes=[];emit('info',message=f'Box export skipped: {error}',box_error=f'Box export skipped: {error}')
     count=run(args.output,emit)
     publish(sidecars,emit)
+    box_export.publish(boxes,emit)
     emit('complete',stage=stage,files=count,elapsed=time.monotonic()-started)
     return 0

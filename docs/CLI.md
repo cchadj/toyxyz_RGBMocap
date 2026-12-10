@@ -55,6 +55,7 @@ the marker time and repeat `--sam31-point X Y` for normalized image points.
 .\RGBMoCapCLI.cmd export "D:\projects\duet" --all-takes --output-dir "D:\out" --dry-run
 .\RGBMoCapCLI.cmd export "D:\projects\duet" --all-takes --format blend --combined --output "D:\out\duet"
 .\RGBMoCapCLI.cmd export "D:\projects\walk" --model flowhmr --fbx-profile ue5_mannequin --ue5-target quinn --output "D:\out\walk.fbx"
+.\RGBMoCapCLI.cmd export "D:\projects\duet" --model mamma --all-takes --boxes json_csv --output-dir "D:\out"
 ```
 
 - Commands that operate on saved takes accept a workspace, model folder or
@@ -90,6 +91,10 @@ the marker time and repeat `--sam31-point X Y` for normalized image points.
   scene. Both require `--output`. `--overwrite` is for existing FBX and BVH
   files. A Blender bundle always needs a new directory. Use `--dry-run` to
   check planned paths and resolve unavailable takes.
+- `export --boxes json` or `--boxes json_csv` also writes a bounding-box file
+  beside each exported file, as **Export Boxes** does in the export dialog. The
+  result lists `box_outputs` and reports any `box_errors`; a box problem does
+  not stop the motion export. See [Bounding-box export](USER_GUIDE.md#bounding-box-export).
 - `prepare-preview` refreshes saved rig and scene data. `preview PROJECT
   --output PREVIEW.mp4` renders the desktop viewport. It needs an
   OpenGL-capable Windows session and accepts an optional `--frames` limit.
@@ -135,6 +140,7 @@ Camera centers, body motion, and the source camera files stay unchanged.
 ```powershell
 .\RGBMoCapCLI.cmd face track "D:\projects\walk" --model flowhmr
 .\RGBMoCapCLI.cmd face track "D:\projects\dance" --model exmr --sensitive-detection --jaw-from-lips --steady-blinks
+.\RGBMoCapCLI.cmd face track "D:\projects\duet" --model mamma --all-cameras
 .\RGBMoCapCLI.cmd face neutral "D:\projects\walk" --model flowhmr --person 1 --frame 5
 .\RGBMoCapCLI.cmd export "D:\projects\walk" --model flowhmr --face livelink_csv --output "D:\out\walk_face.fbx"
 .\RGBMoCapCLI.cmd character "D:\projects\walk" --model flowhmr --asset "D:\rigs\character.fbx" --face --output "D:\out\character.fbx"
@@ -149,11 +155,23 @@ Camera centers, body motion, and the source camera files stay unchanged.
   export. Facial export and Unreal streaming use smoothed curves by
   default. `export --raw-face` selects raw curves. The export result lists
   face files and reports any face-export errors alongside saved body files.
-- `face track --sensitive-detection`, `--jaw-from-lips` and `--steady-blinks`
-  turn on the Track Face options; the `--no-` forms turn them off. Omitted
-  options keep the project's saved choice, and a new project starts with all
-  three off. The first two track faces again; Steady Blinks only changes
-  smoothed curves.
+  `export --face txt --face-emotion` adds the `emotion` and `emotion_score`
+  columns: rule-of-thumb labels, or the Expression Model's labels and
+  probabilities for faces tracked with it. `--face-emotion` is refused with any
+  other `--face` choice. See [Expression readout and emotion labels](USER_GUIDE.md#expression-readout-and-emotion-labels).
+- `face track --sensitive-detection`, `--jaw-from-lips`, `--expression-model`
+  and `--steady-blinks` turn on the Track Face options; the `--no-` forms turn
+  them off. Omitted options keep the project's saved choice, and a new project
+  starts with all four off. The first three track faces again; Steady Blinks
+  only changes smoothed curves. `--expression-model` labels expressions with a
+  trained classifier; its first use downloads a 16 MB model into the app cache.
+- `face track --all-cameras` tracks faces in every camera of a MAMMA project
+  with two or more cameras and combines them per frame; `--no-all-cameras`
+  uses the first camera only. Omitted, the saved choice is kept; a project
+  without face tracking data starts with it on. The choice is saved in
+  `face_cameras.json` before tracking and the result reports `all_cameras`.
+  `--all-cameras` is refused for other projects. See
+  [Use all cameras](USER_GUIDE.md#use-all-cameras-mamma).
 - `character` retargets one take to an FBX, VRM or PMX character. The output
   extension selects FBX or, for a PMX character, VMD. Use a new filename in
   an existing directory. For VMD, use

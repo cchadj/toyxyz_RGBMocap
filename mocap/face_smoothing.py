@@ -121,4 +121,7 @@ def prepare_archive(root, cancelled=None):
             archive.offsets[slot] -= archive.offsets[slot, frame].copy()
     archive.values.setflags(write=False)
     archive.offsets.setflags(write=False)
+    # Expression readout from the same smoothed, calibrated values, once per preparation.
+    from .face_emotion import archive_expressions
+    archive.expressions = archive_expressions(archive, cancelled)
     return archive

@@ -265,14 +265,17 @@ setting and reuses any current face tracking data. **Save Project As** includes
 the facial data even when **Track Face** is off.
 
 Three options under **Track Face** help with dance and other footage where
-faces are small, turned or looking down. All are off by default, and a project
-that leaves them off keeps its saved face tracking.
+faces are small, turned or looking down, and **Expression Model** labels
+expressions with a trained classifier. All four are off by default, and a
+project that leaves them off keeps its saved face tracking.
 
 | Option | Effect |
 |---|---|
 | **Sensitive Detection** | Accepts faces that MediaPipe finds with low confidence. Each face must still belong to the person track. Tracks faces again. |
 | **Jaw from Lips** | Opens the jaw by the inner-lip gap when the tracked jaw stays near closed. Tracks faces again. |
+| **Expression Model** | Labels expressions with a trained classifier that reads each tracked face in the video, instead of the rule of thumb. The first use downloads a 16 MB model. See [Expression readout and emotion labels](#expression-readout-and-emotion-labels). Tracks faces again. |
 | **Steady Blinks** | Smoothed curves blink both eyes together, by the less closed eye above its resting level over the surrounding second. A lowered gaze no longer reads as half-closed eyes. Raw face exports keep the tracked values. |
+| **Use all cameras** | MAMMA with two or more cameras only. Tracks each face in every camera and combines the expressions frame by frame. On for a new capture; see [Use all cameras](#use-all-cameras-mamma). Tracks faces again. |
 
 A project shows the options its saved face tracking used. Changing a capture
 option retracks the checked people and any people already in the saved face
@@ -280,6 +283,7 @@ results. Failed or cancelled tracking keeps the previous capture.
 
 For a People scene, check the people to track. MAMMA and PromptHMR use the
 saved actor motion and camera to locate each face in the primary camera.
+With **Use all cameras**, MAMMA uses every camera.
 The landmarks follow the visible source mesh for each person, including
 SMPL-X, SMPL-H and SOMA.
 Use **Face Overlay** next to **Bone Overlay** in the 3D Viewport header to
@@ -292,6 +296,206 @@ and lip landmarks respond faster than the quieter facial regions.
 Original capture data remain unchanged; existing projects need no new capture. Before the first successful detection, the overlay
 is empty. Distant, heavily turned
 or obscured faces can lead to longer held intervals.
+
+#### Expression readout and emotion labels
+
+When **Face Overlay** is on, the 3D Viewport header shows a short readout to the
+left of the overlay toggles for the person selected in the **People** list, the
+same person that **Set Neutral** uses. It shows a rough expression label and up to three of the
+strongest channels on the current frame, for example
+`surprised · browInnerUp 0.72 · mouthPucker 0.66`. It uses the same smoothed,
+neutral-calibrated values as the overlay and Unreal face streaming. Channels at
+0.15 or above are listed; gaze (`eyeLook…`) and `tongueOut` are left out, so
+`neutral` alone means that no other channel reached 0.15. `held from N` marks a
+frame that repeats the expression detected at capture frame N, and
+`Face: no detection yet` appears before the first detection. A narrow header
+shortens the text from the right, so the label stays readable longest; hover
+over it to read all of it. The readout is hidden
+without current face data, while **Track Face** is off and for ViDiHand2.
+
+The timeline shows the same labels for the whole clip in a **Face** row under
+**Motion**. The row appears whenever **Track Face** is on and the selected
+person has face data; it does not depend on **Face Overlay**. Full-height bars
+are frames where the face was detected, thin bars are frames that hold an
+earlier detection, and frames without face data stay empty. Yellow is happy,
+aqua surprised, blue sad and red angry; disgusted uses the same red with
+diagonal stripes, and neutral is gray. The label is written on bars that are
+wide enough. Click the row to move to that frame, or hover over it for the label
+and its frame range. The contact rows sit one row lower while the Face row is
+shown.
+
+Click the arrow beside **Face** to show the face channels under the row: one
+line graph per channel, from 0 at the bottom of its row to 1 at the top, with a
+faint line at 0.5. They are the 52 ARKit blendshape weights in alphabetical
+order, so channels of one face region (brow, cheek, eye, jaw, mouth, nose,
+tongue) sit together, separated by thin lines. Six channels are shown at a
+time; turn the mouse wheel over them or drag their scroll bar to see the
+others, and hold Shift to pan or Ctrl to zoom the timeline there. The values
+are the smoothed, neutral-calibrated weights that the readout and the labels
+use. The line is dashed on held frames and breaks where there is no face data.
+Hover over a graph for the channel, frame and value, or over a channel name for
+what it shows, and click a graph to move to that frame. When more frames are in
+view than the graph is wide in pixels, each pixel column shows the range of its
+frames as one vertical stroke. The contact rows move down while the channels
+are shown. The arrow is not saved: the channels start hidden.
+
+In the export dialog, **Emotion labels** appears beside **Smooth Face** when
+**Export Face** uses **RGB MoCap Face (.txt)**. It is off by default, **Defaults**
+turns it off and it is not remembered. When it is on, the TXT file gets a
+comment line `# emotion=rule_of_thumb_v1; labels=neutral,happy,surprised,sad,angry,disgusted`
+and two more columns, `emotion` and `emotion_score`, after every other column.
+In the command line, add `--face-emotion` to `export --face txt`. Without the
+option the TXT file is unchanged. The Live Link Face CSV and character shape
+keys never include labels.
+
+Without **Expression Model**, the labels are a rule of thumb, not a trained
+model. Each label has a score
+from 0 to 1, a weighted sum of channels with left and right channels averaged:
+
+| Label | Score |
+| --- | --- |
+| happy | 0.75 mouthSmile + 0.25 cheekSquint |
+| surprised | 0.35 browInnerUp + 0.25 browOuterUp + 0.25 eyeWide + 0.15 jawOpen |
+| sad | 0.6 mouthFrown + 0.4 browInnerUp × (1 − browOuterUp) |
+| angry | 0.5 browDown + 0.2 noseSneer + 0.15 mouthPress + 0.15 eyeSquint |
+| disgusted | 0.5 noseSneer + 0.35 mouthUpperUp + 0.15 browDown |
+
+Scores are smoothed over about ±0.15 seconds. A label starts when its score
+reaches 0.35 and stays until the score falls below 0.25, or until another label
+that has reached 0.35 is at least 0.05 higher. Otherwise the label is
+`neutral`. `emotion_score` is the smoothed score of the label; for `neutral`
+it is 1 minus the highest score. There is no fear label: with these channels a
+fearful face cannot be told apart from a surprised one.
+
+Limitations:
+
+- The rule has not been validated. It describes visible facial movement only,
+  not what a person feels.
+- Labels are unreliable on small, blurred or turned faces, whose channels are
+  weak or noisy.
+- Frames held from an earlier detection repeat that detection's expression and
+  label.
+- TXT labels come from the values exported in that file, so they follow
+  **Smooth Face** and the neutral calibration, and held rows count as frames.
+  They can differ from the readout near detection gaps or with **Smooth Face**
+  off.
+
+With **Expression Model**, Track Face also runs a trained classifier on the
+video image of each tracked face, cropped to the box around its landmarks. The
+classifier is HSEmotion's `enet_b0_8_va_mtl`, an EfficientNet-B0 network
+trained on the AffectNet photo collection. The first capture with the option
+downloads the 16 MB model into the app cache and checks its size and checksum.
+If the download or the check fails, face tracking stops with a message; untick
+**Expression Model** to track faces without it. The classifier runs on the CPU
+and makes face tracking take longer.
+
+The readout, the **Face** row and **Emotion labels** then use the classifier's
+labels for that capture: angry, contemptuous, disgusted, fearful, happy,
+neutral, sad and surprised. The readout shows the label's probability as a
+percentage, for example `happy 71% · mouthSmileLeft 0.80`, followed by the
+strongest channels as before. On the **Face** row, fearful uses surprised's
+aqua and contemptuous uses happy's yellow, both with diagonal stripes. In the
+TXT file the comment line is
+`# emotion=hsemotion_enet_b0_8_va_mtl; labels=angry,contemptuous,disgusted,fearful,happy,neutral,sad,surprised`,
+and each row takes the label of its capture frame, the same label the readout
+shows there; `emotion_score` is the label's smoothed probability.
+
+The probabilities are smoothed over about ±0.15 seconds of classified frames.
+The label is the most likely one, but it changes only when another label is at
+least 0.05 more likely, so close labels do not flicker. A label can therefore
+show a low probability. A face whose box is under 24 pixels on a side is not
+classified: the readout shows `no label` and the **Face** row stays empty
+there, while its channels are still tracked. With **Use all cameras**, each
+camera's view of the face is classified and the probabilities are combined
+with the same camera weights as the channels. The capture also saves the
+classifier's valence and arousal estimates; they are stored for later use only
+and are not shown or exported.
+
+Limitations of **Expression Model**:
+
+- The labels are an estimate of the visible expression, not a measurement of
+  what the person feels. The authors report 61.93% accuracy for this model on
+  the eight AffectNet classes, a hard benchmark: about two labels in three are
+  right on those photos.
+- Accuracy on video frames and on small, blurred or turned faces has not been
+  measured here.
+- Combining the classifier's output from several cameras has been tested with
+  synthetic data only.
+
+#### Use all cameras (MAMMA)
+
+**Use all cameras** appears with the Track Face options for a MAMMA project with
+two or more cameras whose saved calibration and prepared camera videos are
+available. When it is on, each checked person's face is tracked in every
+camera and the expressions are combined frame by frame. When it is off, only
+the first camera is used, as before. A new MAMMA reconstruction has it on. A
+project that already has face tracking data shows it off, and its data stay
+valid. The choice is saved in the project as `face_cameras.json` and is
+included in **Save Project As**. It is a project setting: **Default Settings**
+does not save it, and opening a project does not change it. In the command
+line, use `face track --all-cameras` or `--no-all-cameras`.
+
+Changing the option makes the saved face tracking data out of date: the
+overlay, Unreal face streaming and face export stop using them until **Track
+Face** runs again. If **Track Face** is on and no other job is running, changing
+the option starts face tracking. **Sensitive Detection**, **Jaw from Lips** and
+**Expression Model** apply to every camera; **Steady Blinks** applies to the
+combined curves.
+
+On each frame, every camera's view of a face is scored from four parts:
+
+- **Facing**: the angle between the fitted head's forward direction and the
+  direction to the camera. Up to 30° gives full weight; the weight falls
+  smoothly to zero at 85°, so profile views and views of the back of the head
+  are rejected.
+- **Size**: the width of the detected face in the camera's prepared video.
+  Faces 24 pixels wide or less are rejected; 96 pixels or more give full
+  weight.
+- **Agreement**: the distance between the detected nose and the nose position
+  expected from the fitted head, measured in face widths. A detection far from
+  the expected place gets little or no weight. The existing checks that a face
+  belongs to the person and is not claimed by two people still apply.
+- **Occlusion**: the share of the detected face covered by other people's
+  saved masks in that camera, meaning that they are in front of the face. More
+  than half covered rejects the view. Without saved masks, or when a person's
+  masks cannot be matched, occlusion is not scored and the Console says so.
+
+A camera is used on a frame only when it detected the face there and its score
+is above zero. Camera weights are smoothed over about ±0.2 seconds, so a camera
+fades in and out over several frames instead of switching on single frames. A
+camera is added when its smoothed score reaches half of the best camera's on
+that frame and is dropped when it falls below a quarter. If none of the
+cameras in use detects the face on a frame, any other camera that does is
+used. An expression is held only when no camera detects the face.
+
+Channels for one side of the face (names ending in `Left` or `Right`) favor
+cameras that see that side. `jawLeft`, `jawRight`, `mouthLeft` and `mouthRight`
+describe movements of the jaw and mouth as a whole and are combined like the
+central channels. Gaze channels (`eyeLook…`) are relative to the head, so they
+are averaged without conversion, with extra weight on the most frontal camera.
+`tongueOut` stays zero. The overlay shows the combined landmark movement of
+the cameras in use. Smoothing, **Set Neutral**, streaming and export work as
+for one camera.
+
+Face tracking takes about N times as long as with one camera for N cameras.
+The cameras are processed one after another with one video open at a time.
+The results of every camera are kept until they are combined, about 3 MB per
+camera and person for a 60-second clip.
+
+Limitations:
+
+- Not yet validated on real multi-camera recordings.
+- Scoring depends on the saved camera calibration and the fitted head pose. A
+  poor camera estimate or head fit can favor the wrong camera.
+- Occlusion needs the saved person masks of the reconstruction.
+- Side weighting assumes that MediaPipe's `…Left` channels describe the
+  person's own left side, as in ARKit. This has not been checked on footage.
+  You can check it yourself: record a short clip in which you close only your
+  left eye, track it with one camera and see whether `eyeBlinkLeft` rises.
+- Expression strength can differ between cameras, so combined values can
+  shift slightly while a camera fades in or out.
+- Existing single-camera face data stay as they are until **Track Face** runs
+  with the option on.
 
 Turn on **Export Face** in the export dialog and choose a face format. Each
 exported take with saved face tracking gets a face file beside the motion
@@ -308,6 +512,11 @@ outputs from the same capture. The setting affects the exported expressions.
 | `source_frame`, `source_seconds` | Zero-based frame in the prepared capture clip and time in the source video. |
 | `state`, `last_detected_source_frame` | `tracked`, `held`, `missing` or `reference`, plus the source frame that supplied the expression. |
 | ARKit channel names | Expression weights from 0 to 1. `tongueOut` is unsupported and uses zero where an expression is present. Missing values are blank. |
+| `cameras`, `camera_weights` | Only for **Use all cameras** captures, after the channels: the cameras that supplied the row's expression and their weights, separated by `;`, for example `A001;C001` and `0.6200;0.3800`. Blank on `missing` and `reference` rows; `held` rows show the cameras of the held frame. A comment line `# cameras=[...]` lists every camera. |
+| `emotion`, `emotion_score` | Only with **Emotion labels**, after every other column: the expression label and its score, from the rule of thumb or, for an **Expression Model** capture, the classifier. Blank on `missing` and `reference` rows; `held` rows use the held expression. See [Expression readout and emotion labels](#expression-readout-and-emotion-labels). |
+
+Captures from one camera write the same TXT as before. The Live Link Face CSV
+is the same for one or several cameras.
 
 Choose **Unreal Live Link Face (.csv)** to save an iOS ARKit-style recording.
 
@@ -348,6 +557,109 @@ export skips active non-armature modifiers on meshes receiving facial
 animation and lists them in the log. Tracked weights take precedence over
 drivers on the matching shape keys in the exported copy. The imported
 character is unchanged.
+
+### Bounding-box export
+
+Turn on **Export Boxes** below **Export Face** in the export dialog and choose
+**JSON (.json)** or **JSON + CSV**. Each exported take gets a box file beside the
+motion export. This works for FBX, BVH and Blender exports, including one
+combined Blender file and MAMMA whole-scene export. Character export has no box
+option. The file is named `<motion file name>_boxes.json`, plus `_boxes.csv`
+for **JSON + CSV**. When several takes share one export file, the box files are
+numbered `_boxes_01`, `_boxes_02` and so on, in the same order as the face files.
+An existing file is never replaced; `_2`, `_3` and so on is added instead. A box
+export problem is reported in the log and does not stop the motion export.
+**Export Boxes** is not remembered: it starts off each time the export dialog
+opens, and **Defaults** turns it off. In the command line, add
+`--boxes json` or `--boxes json_csv` to `export`. ViDiHand2 first-person takes
+have no person boxes; their box export is skipped with a message.
+
+Box files are made from saved project data. No detection runs and no video is
+decoded. They describe the source take: an added reference pose, **Place at
+origin** and other export placement options do not change them.
+
+The JSON file has a header and a `records` list. Each record describes one
+person in one camera on one frame.
+
+| Field | Meaning |
+| --- | --- |
+| `frame` | Frame on the scene's prepared 30 fps timeline, the trimmed clip shared by all people. For a single-person project, the frame in its clip. |
+| `take_frame` | Zero-based frame in the exported take. |
+| `source_frame` | Nearest frame in that camera's original video, from `time_s` and the original frame rate. Empty when the rate is unknown. |
+| `time_s` | Seconds on the original video's timeline. |
+| `camera` | Original video file name without the extension. For MAMMA, the camera name, which is the same. |
+| `person_id` | The person number used for skeleton and face exports; 1 for single-person projects. |
+| `body_box` | `[x_min, y_min, x_max, y_max]` of the body. |
+| `source` | How the body box was made: `detected`, `interpolated`, `mask` or `projected`. |
+| `confidence` | Person-tracker score for `detected` boxes. For MAMMA, the mean landmark visibility (0 to 1) of that person in that camera and frame. Empty when not available. |
+| `face_box`, `face_source` | Face box and how it was made: `detected` or `projected`. Both are empty when no face box is available. |
+
+The header contains `format` (`rgbmocap_boxes`), `version` (1), `person_id`,
+`person_name`, `model`, `box_format` (`xyxy_original_pixels`) and `missing`
+(`omitted`). `timeline` gives `fps`, `trim_start_s` and `trim_end_s` of the
+scene clip, its `frames`, and the take's `take_first_frame` and
+`take_end_frame` (exclusive) on that timeline. `cameras` lists each camera's
+`name`, `original_width`, `original_height`, `original_fps`,
+`working_width`, `working_height` and `rotated`. The CSV has one row per
+record. Its columns are `frame`, `take_frame`, `source_frame`, `time_s`,
+`camera`, `person_id`, `body_x_min` to `body_y_max`, `source`,
+`confidence`, `face_x_min` to `face_y_max` and `face_source`. Empty values
+are blank.
+
+Body box sources:
+
+- `detected`: the saved person-tracking box on a frame where the person was
+  observed. ExMR, FlowHMR, GVHMR and older single-person projects use their
+  saved person tracking; GEM-X uses its saved primary-person boxes.
+- `interpolated`: a frame inside the take where tracking did not observe the
+  person. The box is the interpolated box that reconstruction used.
+- `mask`: MAMMA only. The tight box around the person's saved segmentation mask
+  in that camera.
+- `projected`: the saved 3D body joints projected through the saved camera,
+  with 0.15 m added around the head and wrists and 0.10 m around the other
+  joints to cover the body. PromptHMR uses this for every frame. MAMMA uses it
+  when a camera has no usable mask on a frame where the person's landmarks are
+  visible in that camera.
+
+Face box sources:
+
+- `detected`: the extent of the face landmarks that **Track Face** found on
+  that frame. Only face tracking run with this version or later saves these
+  boxes; run **Track Face** again on older projects to get them. Detected faces
+  are available for the cameras that **Track Face** analyses: the video of a
+  single-camera project, the first MAMMA camera, or, with **Use all cameras**,
+  every MAMMA camera on the frames where its detection was used.
+- `projected`: an estimated face region, the square area that **Track Face**
+  searches around the head. It is larger than the face. MAMMA and PromptHMR
+  place it at the projected head joint; the other models derive it from the
+  body box.
+
+A person who is not visible in a camera on a frame has no record for that
+camera and frame. For single-camera models, visible means that a saved box
+exists for that take frame. For MAMMA, it means a non-empty mask, or for a
+projected box, a landmark visibility above 0.01 in that camera. Face boxes are
+only given on frames that have a body record.
+
+Boxes use original video pixels with the origin at the top-left corner, x to the
+right and y down. Each axis is scaled by the ratio of the original to the
+working-clip size, clipped to the frame and rounded to two decimals. Mask boxes
+end at the pixel edge after the last mask pixel. GEM-X working clips are padded
+rather than scaled, so their pixels are used directly. When the video carries
+rotation metadata, for example a portrait phone video, `rotated` is `true`.
+Boxes, `original_width` and `original_height` then use the displayed (rotated)
+orientation.
+
+Limitations:
+
+- Boxes come from saved tracking, masks and projection. Projected boxes follow
+  the reconstructed pose and camera and can be loose or offset.
+- MAMMA masks can be missing, for example in a copied project. Projected boxes
+  are used instead. The link between a reconstructed MAMMA person and their mask
+  files is checked in each camera against the saved landmarks. When it cannot
+  be confirmed, that camera uses projected boxes. A camera without saved
+  landmarks has no records.
+- `source_frame` is the nearest frame by time. For variable-frame-rate videos it
+  can differ from the frame number another decoder reports.
 
 ### Face streaming to MetaHuman
 
@@ -1092,7 +1404,7 @@ and the next app launch. The confirmation window lists GVHMR's **HTD Refine**,
 **FootMR** and **HandFlow**, FlowHMR's sampling, Fast SAM and HaMeR options, ExMR's
 camera and smoothing, both models' **Refine Camera Rotation**, PromptHMR's camera
 and interaction, GEM-X's **Smoothing**, **VGGT-Ω OPT** for FlowHMR and MAMMA, correction mode and locks,
-**Track Face** with its three options and **Resource Mode**.
+**Track Face** with its four options and **Resource Mode**.
 The saved **Automatic** or **Low Memory** mode applies to new MAMMA inputs too.
 Project data such as trim, floor height, pelvis offset, people counts and MAMMA
 calibration belong to the project. Its saved model settings and result selections
